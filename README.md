@@ -1,0 +1,76 @@
+# VibePing
+
+A live board of the hosts you watch, with every drop and return logged, for change windows and
+flaky links. For Windows.
+
+Paste up to 100 hosts (names or IPv4 and IPv6 addresses) and each one becomes a tile with its round
+trip, loss and a small graph. A log with the time of every drop and return says how long each
+outage lasted. Mark the start and end of a change window and VibePing gives you the baselines and
+the outages inside it; export the log as CSV with your Excel's separators. It is written in Rust
+with a native Slint interface, with no browser engine inside.
+
+## What it does and doesn't do
+
+- **Pings at a steady, gentle pace:** one ICMP engine, never a flood.
+- **No admin rights,** ever.
+- **Keeps** its settings and your saved host lists in `%APPDATA%\com.tedkj.vibeping`. The log
+  goes to a file only when you export it.
+
+## What it connects to
+
+Only the hosts you ping and the DNS servers that name them, and getvibeware.com when you press
+About's "Check this install". No accounts, no ads, no telemetry.
+
+## Download
+
+Get the installer from [Releases](https://github.com/tedkj/vibeping/releases), or from
+[getvibeware.com](https://getvibeware.com). It installs for your user only, without admin rights.
+The installer, `VibePing.exe` and its uninstaller are code signed by "Open Source Developer Ted
+Kenneth Johansen" (the certificate's name; right-click, Properties › Digital Signatures). Compare
+the installer's SHA-256 with the one on the release page:
+
+```powershell
+Get-FileHash .\VibePing_0.1.0-preview_x64-setup.exe
+```
+
+Uninstalling (Settings › Apps) removes the app and leaves your settings and host lists where they
+are, so a reinstall finds them.
+
+## What is in this repository
+
+| Folder | What it is |
+|--------|-----------|
+| `src/` | The app: the ICMP engine and its schedule, the statistics, the log and the CSV export. |
+| `ui/` | The Slint interface (the VibeWare design system in `ui/vibeware/`). |
+| `assets/` | The icon and the manifest. |
+| `installer/` | The NSIS installer and its build script. |
+| `vendor/` | Slint's `i-slint-core` 1.18.1 with one small repaint fix; `vendor/README.md` says what changed and why. |
+
+## Building from source
+
+You need a current stable Rust toolchain on Windows (the MSVC target).
+
+```sh
+cargo build --release --locked
+```
+
+The app is then at `target\release\vibeping.exe`.
+
+### Building the installer
+
+`installer\build.ps1` builds the app and its installer,
+`target\release\bundle\VibePing_<version>_x64-setup.exe`. It needs the official NSIS 3.13:
+download `nsis-3.13.zip` from SourceForge (SHA-256
+`ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8`) and unpack it to
+`_tools\nsis-3.13` in the folder that holds this repository (`..\_tools\nsis-3.13`). The script
+checks that whole folder against a pinned hash before it runs anything from it.
+`installer\notices.ps1` writes `THIRD-PARTY-NOTICES.txt` for each build (every crate the app
+links, with its licence text), and the installer puts it and `LICENSE` next to the app.
+
+## License
+
+[AGPL-3.0](LICENSE). Use it, change it, share it. If you hand out a changed version, or run one as
+a service for other people, you share your changes under the same license. Slint is used under
+its GPLv3 option.
+
+Made in Norway by Ted K. Johansen.

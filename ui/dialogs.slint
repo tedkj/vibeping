@@ -1,0 +1,271 @@
+// The dialogs: the list's paste box, Save as, and the questions (delete a list, export before
+// closing). Each is its own `if` in the window, so a new one never inherits an old one's state.
+
+import { Theme, Type, Chamfer, Button, ButtonKind, Dialog, Field, Segmented } from "@vibeware";
+
+// A multi-line, scrolling text box in the design system's look (the system has only one-line
+// fields): mono, the cursor kept in view, Ctrl+Enter asks to apply.
+export component PasteBox {
+    in-out property <string> text;
+    in property <bool> invalid;
+    callback edited(string);
+    callback apply();
+    // Escape: true when the box put its text back (the key goes no further).
+    callback escaped() -> bool;
+
+    forward-focus: input;
+    accessible-role: text-input;
+    accessible-label: "Hosts";
+    accessible-value: root.text;
+    accessible-action-set-value(v) => {
+        root.text = v;
+        root.edited(v);
+    }
+
+    public function focus-input() {
+        input.focus();
+    }
+
+    Chamfer {
+        width: 100%;
+        height: 100%;
+        fill: Theme.bg;
+        stroke: root.invalid ? Theme.danger : input.has-focus ? Theme.focus : Theme.line-strong;
+    }
+    flick := Flickable {
+        x: 8px;
+        y: 6px;
+        width: parent.width - 16px;
+        height: parent.height - 12px;
+        content-width: Math.max(self.width, input.preferred-width + 8px);
+        content-height: Math.max(self.height, input.preferred-height + 4px);
+        input := TextInput {
+            width: flick.content-width;
+            height: flick.content-height;
+            text <=> root.text;
+            single-line: false;
+            wrap: no-wrap;
+            font-family: Type.mono;
+            font-size: Type.small;
+            font-weight: Type.regular;
+            color: Theme.ink;
+            selection-background-color: Theme.accent-soft;
+            selection-foreground-color: Theme.ink;
+            edited => { root.edited(self.text); }
+            cursor-position-changed(p) => {
+                if (p.x + flick.content-x < 0px) {
+                    flick.content-x = -p.x;
+                } else if (p.x + flick.content-x > flick.width - 8px) {
+                    flick.content-x = flick.width - 8px - p.x;
+                }
+                if (p.y + flick.content-y < 0px) {
+                    flick.content-y = -p.y;
+                } else if (p.y + 18px + flick.content-y > flick.height) {
+                    flick.content-y = flick.height - 18px - p.y;
+                }
+            }
+            key-pressed(e) => {
+                if (e.text == Key.Return && e.modifiers.control) {
+                    root.apply();
+                    return accept;
+                }
+                if (e.text == Key.Escape && root.escaped()) {
+                    return accept;
+                }
+                reject
+            }
+        }
+    }
+    if root.text == "": Text {
+        x: 8px;
+        y: 6px;
+        width: parent.width - 16px;
+        text: "10.0.0.1 core-sw1\n10.0.0.2 core-sw2\nrouter.lan edge router\nfe80::1%12 link-local";
+        font-family: Type.mono;
+        font-size: Type.small;
+        color: Theme.ink-3;
+        accessible-role: none;
+    }
+}
+
+export component EditListDialog {
+    in-out property <string> text;
+    in property <int> family;
+    in property <string> note;
+    in property <bool> ok;
+    in property <bool> has-text;
+    callback edited(string);
+    callback family-picked(int);
+    callback apply();
+    callback cancel();
+    callback escaped() -> bool;
+
+    Dialog {
+        width: root.width;
+        height: root.height;
+        title: "Edit list";
+        dialog-width: 560px;
+        enter-accepts: false;
+        cancelled => { root.cancel(); }
+        Text {
+            text: "One host per line: an address or a name, then a label if you like. Lines starting with # are comments. Up to 100 hosts.";
+            wrap: word-wrap;
+            font-size: Type.small;
+            color: Theme.ink-2;
+        }
+        box := PasteBox {
+            height: 280px;
+            text <=> root.text;
+            invalid: !root.ok && root.has-text;
+            edited(t) => { root.edited(t); }
+            escaped => { root.escaped() }
+            apply => {
+                if (root.ok) {
+                    root.apply();
+                }
+            }
+            init => { self.focus-input(); }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: "Names resolve to";
+                font-size: Type.small;
+                color: Theme.ink-2;
+                vertical-alignment: center;
+            }
+            Segmented {
+                label: "Address family";
+                options: ["Auto", "IPv4", "IPv6"];
+                selected: root.family;
+                controlled: true;
+                changed(i) => { root.family-picked(i); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        Text {
+            text: root.note;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            font-size: Type.small;
+            color: root.ok || !root.has-text ? Theme.ink-3 : Theme.danger-text;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                text: "Cancel";
+                kind: ButtonKind.ghost;
+                clicked => { root.cancel(); }
+            }
+            Button {
+                text: "Apply";
+                kind: ButtonKind.primary;
+                tooltip: "Apply (Ctrl+Enter)";
+                enabled: root.ok;
+                clicked => { root.apply(); }
+            }
+        }
+    }
+}
+
+export component SaveAsDialog {
+    in-out property <string> name;
+    in property <string> note;
+    in property <bool> ok;
+    callback edited(string);
+    callback save();
+    callback cancel();
+    callback escaped() -> bool;
+
+    Dialog {
+        width: root.width;
+        height: root.height;
+        title: "Save the list as";
+        dialog-width: 400px;
+        cancelled => { root.cancel(); }
+        accepted => {
+            if (root.ok) {
+                root.save();
+            }
+        }
+        Field {
+            label: "Name";
+            text <=> root.name;
+            edited(t) => { root.edited(t); }
+            escaped => { root.escaped() }
+            init => { self.focus-input(); }
+        }
+        Text {
+            text: root.note;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            font-size: Type.small;
+            color: Theme.ink-3;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                text: "Cancel";
+                kind: ButtonKind.ghost;
+                clicked => { root.cancel(); }
+            }
+            Button {
+                text: "Save";
+                kind: ButtonKind.primary;
+                enabled: root.ok;
+                clicked => { root.save(); }
+            }
+        }
+    }
+}
+
+// A question with up to three answers: the first is the primary (Enter), the last cancels
+// (Escape). A danger primary for what cannot be undone, and then Enter does not press it: only
+// a click or the focused button does (copy-ux M1).
+export component AskDialog {
+    in property <string> title;
+    in property <string> text;
+    in property <string> yes;
+    in property <string> other;
+    in property <bool> danger;
+    callback yes-clicked();
+    callback other-clicked();
+    callback cancel();
+
+    Dialog {
+        width: root.width;
+        height: root.height;
+        title: root.title;
+        dialog-width: 440px;
+        enter-accepts: !root.danger;
+        cancelled => { root.cancel(); }
+        accepted => { root.yes-clicked(); }
+        Text {
+            text: root.text;
+            wrap: word-wrap;
+            min-height: self.preferred-height;
+            font-size: Type.small;
+            color: Theme.ink-2;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                text: "Cancel";
+                kind: ButtonKind.ghost;
+                clicked => { root.cancel(); }
+            }
+            if root.other != "": Button {
+                text: root.other;
+                clicked => { root.other-clicked(); }
+            }
+            Button {
+                text: root.yes;
+                kind: root.danger ? ButtonKind.danger : ButtonKind.primary;
+                clicked => { root.yes-clicked(); }
+            }
+        }
+    }
+}

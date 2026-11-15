@@ -1,0 +1,318 @@
+// The bottom of the window: the event log (all hosts, newest first) and the detail panel of the
+// selected host (its 10 minutes, its numbers, its own events).
+
+import { ListView } from "std-widgets.slint";
+import { Theme, Type, SectionLabel } from "@vibeware";
+import { EventRow, DetailInfo, StatItem } from "types.slint";
+
+export global LogCols {
+    out property <length> time: 64px;
+    out property <length> host: 150px;
+    out property <length> duration: 84px;
+    out property <length> spacing: 10px;
+}
+
+component Cell inherits Text {
+    font-size: Type.small;
+    vertical-alignment: center;
+    overflow: elide;
+    accessible-role: none;
+}
+
+component EventLine inherits Rectangle {
+    in property <EventRow> e;
+    in property <bool> with-host: true;
+    height: 22px;
+    accessible-role: list-item;
+    accessible-label: root.e.text;
+    accessible-description: root.e.time + (root.with-host && root.e.host != "" ? ", " + root.e.host : "") + (root.e.duration != "" ? ", " + root.e.duration : "");
+    HorizontalLayout {
+        // Clear of the list's scroll bar.
+        padding-right: 12px;
+        spacing: LogCols.spacing;
+        Cell {
+            width: LogCols.time;
+            text: root.e.time;
+            font-family: Type.mono;
+            color: Theme.ink-3;
+        }
+        if root.with-host: Cell {
+            width: LogCols.host;
+            text: root.e.host;
+            color: Theme.ink;
+        }
+        Cell {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.e.text;
+            color: root.e.tone == 3 ? Theme.danger-text : root.e.tone == 2 ? Theme.warn-text : root.e.tone == 1 ? Theme.ok-text : Theme.ink-2;
+        }
+        Cell {
+            width: LogCols.duration;
+            text: root.e.duration;
+            font-family: Type.mono;
+            color: Theme.ink-2;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+component Head inherits Text {
+    font-family: Type.mono;
+    font-size: Type.small;
+    color: Theme.ink-3;
+    vertical-alignment: center;
+    accessible-role: none;
+}
+
+export component EventLog inherits Rectangle {
+    in property <[EventRow]> events;
+    in property <string> title;
+    in property <string> note;
+    background: Theme.bg;
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 8px;
+        padding-bottom: 6px;
+        spacing: 4px;
+        SectionLabel { text: root.title; }
+        HorizontalLayout {
+            height: 18px;
+            padding-right: 12px;
+            spacing: LogCols.spacing;
+            Head { width: LogCols.time; text: "TIME"; }
+            Head { width: LogCols.host; text: "HOST"; }
+            Head { horizontal-stretch: 1; text: "EVENT"; }
+            Head { width: LogCols.duration; text: "DURATION"; horizontal-alignment: right; }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            ListView {
+                accessible-role: list;
+                accessible-label: "Event log";
+                for e in root.events: EventLine { e: e; }
+            }
+            if root.events.length == 0: Text {
+                text: root.note;
+                font-size: Type.small;
+                color: Theme.ink-3;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// The chart's plot. Rust draws it in pixels of this box, so it reports its size.
+component Plot inherits Rectangle {
+    in property <DetailInfo> d;
+    callback resized(length, length);
+    changed width => { root.resized(self.width, self.height); }
+    changed height => { root.resized(self.width, self.height); }
+    init => { root.resized(self.width, self.height); }
+    accessible-role: none;
+    for layer[i] in [root.d.grid, root.d.range, root.d.avg, root.d.loss]: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        commands: layer;
+        fill: i == 0 ? Theme.line : i == 1 ? Theme.line-strong : i == 2 ? Theme.accent : Theme.danger;
+    }
+}
+
+component Label inherits Text {
+    font-family: Type.mono;
+    font-size: Type.small;
+    color: Theme.ink-3;
+    accessible-role: none;
+}
+
+export component DetailPanel inherits Rectangle {
+    in property <DetailInfo> d;
+    in property <[StatItem]> stats;
+    in property <[EventRow]> events;
+    in property <string> hint;
+    callback chart-resized(length, length);
+
+    background: Theme.bg;
+    accessible-role: groupbox;
+    accessible-label: "Detail";
+
+    Rectangle {
+        x: 0;
+        width: 1px;
+        background: Theme.line;
+    }
+
+    if !root.d.shown: Text {
+        x: 24px;
+        width: parent.width - 48px;
+        text: root.hint;
+        wrap: word-wrap;
+        font-size: Type.small;
+        color: Theme.ink-3;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    if root.d.shown: VerticalLayout {
+        padding-left: 15px;
+        padding-right: 14px;
+        padding-top: 8px;
+        padding-bottom: 6px;
+        spacing: 6px;
+        // Who it is and how it is doing.
+        // A long title gives way first, the address keeps some room; both elide.
+        HorizontalLayout {
+            height: 20px;
+            spacing: 10px;
+            Text {
+                text: root.d.title;
+                font-size: Type.small;
+                font-weight: Type.strong;
+                color: Theme.ink;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 24px;
+                max-width: self.preferred-width;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: root.d.addr;
+                font-family: Type.mono;
+                font-size: Type.small;
+                color: Theme.ink-3;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: min(self.preferred-width, 150px);
+                max-width: self.preferred-width;
+                horizontal-stretch: 1;
+            }
+            Rectangle {
+                horizontal-stretch: 0.01;
+                min-width: 0px;
+            }
+            Text {
+                text: root.d.state;
+                font-size: Type.small;
+                color: root.d.tone == 3 ? Theme.danger-text : root.d.tone == 2 ? Theme.warn-text : root.d.tone == 1 ? Theme.ok-text : Theme.ink-3;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+            }
+        }
+        if root.d.note != "": Text {
+            text: root.d.note;
+            font-size: Type.small;
+            color: Theme.ink-2;
+            overflow: elide;
+            min-width: 0px;
+        }
+        // The last minutes (left) and the numbers (right, one node each: "Loss, 0.3 %").
+        HorizontalLayout {
+            height: 4 * 22px + 6px;
+            spacing: 14px;
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+                Rectangle {
+                    width: 46px;
+                    Label {
+                        x: 0;
+                        y: root.d.y-top-at - 8px;
+                        width: parent.width;
+                        height: 16px;
+                        text: root.d.y-top;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                    Label {
+                        x: 0;
+                        y: root.d.y-mid-at - 8px;
+                        width: parent.width;
+                        height: 16px;
+                        text: root.d.y-mid;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Plot {
+                        vertical-stretch: 1;
+                        d: root.d;
+                        resized(w, h) => { root.chart-resized(w, h); }
+                        if root.d.empty != "": Label {
+                            text: root.d.empty;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            width: 100%;
+                            height: 100%;
+                        }
+                    }
+                    HorizontalLayout {
+                        height: 14px;
+                        Label { text: root.d.x-left; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Label { text: root.d.x-left == "" ? "" : "now"; vertical-alignment: center; }
+                    }
+                }
+            }
+            Rectangle {
+                width: 220px;
+                for s[i] in root.stats: Rectangle {
+                    x: Math.mod(i, 2) * (parent.width + 12px) / 2;
+                    y: Math.floor(i / 2) * 22px;
+                    width: (parent.width - 12px) / 2;
+                    height: 22px;
+                    accessible-role: text;
+                    accessible-label: s.caption;
+                    accessible-value: s.value;
+                    Label {
+                        x: 0;
+                        width: parent.width;
+                        height: 100%;
+                        text: s.caption;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        x: 0;
+                        width: parent.width;
+                        height: 100%;
+                        text: s.value;
+                        font-family: Type.mono;
+                        font-size: Type.small;
+                        color: Theme.ink;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+        // Its own events.
+        Rectangle {
+            vertical-stretch: 1;
+            ListView {
+                accessible-role: list;
+                accessible-label: "Host events";
+                for e in root.events: EventLine {
+                    e: e;
+                    with-host: false;
+                }
+            }
+            if root.events.length == 0: Text {
+                text: "No events for this host";
+                font-size: Type.small;
+                color: Theme.ink-3;
+                horizontal-alignment: left;
+                vertical-alignment: top;
+                y: 2px;
+            }
+        }
+    }
+}

@@ -1,0 +1,158 @@
+// The board at a glance, under the bar: hosts, how many answer, how many are down now, the
+// outages since the start (or the change window's) and the longest; the sort on the right.
+
+import { Theme, Type, Chamfer, Segmented } from "@vibeware";
+import { SummaryInfo } from "types.slint";
+
+component Tile inherits Chamfer {
+    in property <string> caption;
+    in property <string> value;
+    in property <string> sub;
+    in property <color> value-color: Theme.ink;
+    in property <bool> accent;
+    fill: root.accent ? Theme.accent-soft : Theme.surface;
+    stroke: root.accent ? Theme.accent : Theme.line;
+    height: 44px;
+    // One node per tile: "Down now, 2".
+    accessible-role: text;
+    accessible-label: root.caption;
+    accessible-value: root.value;
+    accessible-description: root.sub;
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: center;
+        spacing: 1px;
+        Text {
+            text: root.caption;
+            font-family: Type.mono;
+            font-size: Type.small;
+            color: Theme.ink-3;
+            accessible-role: none;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.value;
+                font-family: Type.mono;
+                font-size: Type.body;
+                font-weight: Type.strong;
+                color: root.value-color;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            if root.sub != "": Text {
+                text: root.sub;
+                font-family: Type.mono;
+                font-size: Type.small;
+                color: Theme.ink-3;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                accessible-role: none;
+            }
+        }
+    }
+}
+
+export component SummaryStrip inherits Rectangle {
+    in property <SummaryInfo> s;
+    in property <int> sort;
+    in property <bool> inert;
+    callback sort-picked(int);
+    height: 64px;
+    background: Theme.bg;
+
+    // The tiles that carry words (hosts, answering, longest) take the room there is up to what
+    // they can use; the sort stays right.
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-width: 120px;
+            max-width: 170px;
+            Tile {
+                caption: "HOSTS";
+                value: root.s.hosts;
+                sub: root.s.hosts-sub;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-width: 160px;
+            max-width: 220px;
+            Tile {
+                caption: "ANSWERING";
+                value: root.s.answering;
+                sub: root.s.answering-sub;
+                value-color: root.s.answering == "—" ? Theme.ink : Theme.ok-text;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Tile {
+                width: 96px;
+                caption: "DOWN NOW";
+                value: root.s.down;
+                value-color: root.s.down-tone == 3 ? Theme.danger-text : Theme.ink;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Tile {
+                width: 130px;
+                caption: "OUTAGES";
+                value: root.s.outages;
+                sub: root.s.outages-sub;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-width: 110px;
+            max-width: 260px;
+            Tile {
+                caption: "LONGEST";
+                value: root.s.longest;
+                sub: root.s.longest-sub;
+            }
+        }
+        if root.s.window != "": VerticalLayout {
+            alignment: center;
+            Tile {
+                width: 170px;
+                caption: "CHANGE WINDOW";
+                value: root.s.window;
+                sub: root.s.window-sub;
+                accent: true;
+            }
+        }
+        // Room left over goes here once the tiles have what they can use.
+        Rectangle {
+            horizontal-stretch: 0.01;
+            min-width: 0px;
+        }
+        VerticalLayout {
+            alignment: center;
+            Segmented {
+                label: "Sort";
+                options: ["List order", "By state"];
+                selected: root.sort;
+                controlled: true;
+                inert: root.inert;
+                changed(i) => { root.sort-picked(i); }
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line;
+    }
+}

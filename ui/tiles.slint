@@ -1,0 +1,228 @@
+// The board: one tile per host in a wrapping grid. A tile is one accessibility node (its title,
+// then address, state, round trip and loss): every Text inside is `accessible-role: none`.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Type, Chamfer } from "@vibeware";
+import { TileRow } from "types.slint";
+
+export global TileSize {
+    out property <length> min-width: 220px;
+    out property <length> height: 96px;
+    out property <length> gap: 8px;
+    out property <length> pad: 14px;
+    // The sparkline: 60 probes of 3 px (a 2 px bar and a 1 px gap) in a 180 x 24 box.
+    out property <length> spark-w: 180px;
+    out property <length> spark-h: 24px;
+}
+
+component Word inherits Text {
+    font-size: Type.small;
+    vertical-alignment: center;
+    accessible-role: none;
+}
+
+component Tile inherits Rectangle {
+    in property <TileRow> t;
+    callback clicked();
+    // A double-click: the second click let go of the tile; this takes it again.
+    callback opened();
+
+    accessible-role: list-item;
+    accessible-label: root.t.title;
+    accessible-description: root.t.a11y;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.t.selected;
+    accessible-action-default => { root.clicked(); }
+
+    property <color> tone: root.t.tone == 3 ? Theme.danger : root.t.tone == 2 ? Theme.warn : root.t.tone == 1 ? Theme.ok : Theme.ink-3;
+
+    Chamfer {
+        width: 100%;
+        height: 100%;
+        fill: root.t.selected ? Theme.accent-soft : ta.has-hover ? Theme.surface-3 : Theme.surface-2;
+        stroke: root.t.selected ? Theme.accent : root.t.tone == 3 ? Theme.danger.with-alpha(0.6) : Theme.line;
+    }
+    // The state's colour as a bar down the left edge (the word says it too).
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: 2px;
+        height: parent.height - 2px;
+        background: root.tone;
+    }
+
+    // Name and state.
+    Word {
+        x: 12px;
+        y: 8px;
+        width: parent.width - 12px - state.width - 18px;
+        height: 18px;
+        text: root.t.title;
+        font-weight: Type.strong;
+        color: Theme.ink;
+        overflow: elide;
+    }
+    state := Word {
+        x: parent.width - self.width - 12px;
+        y: 8px;
+        width: min(self.preferred-width, parent.width / 2);
+        height: 18px;
+        text: root.t.state;
+        color: Theme.as-text(root.tone);
+        horizontal-alignment: right;
+        overflow: elide;
+    }
+    // Address and loss.
+    Word {
+        x: 12px;
+        y: 26px;
+        width: parent.width - 12px - loss.width - 20px;
+        height: 16px;
+        text: root.t.addr;
+        font-family: Type.mono;
+        color: Theme.ink-3;
+        overflow: elide;
+    }
+    loss := Word {
+        x: parent.width - self.width - 12px;
+        y: 26px;
+        width: self.preferred-width;
+        height: 16px;
+        text: root.t.loss;
+        font-family: Type.mono;
+        color: Theme.ink-2;
+    }
+    // The last round trip, big; the sparkline's scale above its top.
+    Word {
+        x: 12px;
+        y: 46px;
+        width: parent.width - 24px - scale.width;
+        height: 18px;
+        text: root.t.rtt;
+        font-family: Type.mono;
+        font-size: Type.body;
+        font-weight: Type.strong;
+        color: root.t.tone == 3 ? Theme.danger-text : Theme.ink;
+        overflow: elide;
+    }
+    scale := Word {
+        x: parent.width - self.width - 12px;
+        y: 46px;
+        width: self.preferred-width;
+        height: 18px;
+        text: root.t.scale;
+        font-family: Type.mono;
+        color: Theme.ink-3;
+    }
+    // The sparkline: bars grow from the baseline, lost probes hang from the top. Path commands
+    // in pixels of a 180 x 24 box, so every bar lands on whole pixels.
+    Path {
+        x: parent.width - TileSize.spark-w - 12px;
+        y: 66px;
+        width: TileSize.spark-w;
+        height: TileSize.spark-h;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 180;
+        viewbox-height: 24;
+        commands: root.t.bars;
+        fill: root.t.selected ? Theme.accent : Theme.ink-3;
+    }
+    Path {
+        x: parent.width - TileSize.spark-w - 12px;
+        y: 66px;
+        width: TileSize.spark-w;
+        height: TileSize.spark-h;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 180;
+        viewbox-height: 24;
+        commands: root.t.ticks;
+        fill: Theme.danger;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        double-clicked => { root.opened(); }
+    }
+}
+
+export component TileGrid inherits Rectangle {
+    in property <[TileRow]> tiles;
+    // Shown when there are no tiles ("Paste a list of hosts…").
+    in property <string> note;
+    in property <bool> inert;
+    // The tile to bring into view (its position in `tiles`), when `scroll-seq` changes.
+    in property <int> scroll-to: -1;
+    in property <int> scroll-seq;
+    callback tile-clicked(int);
+    callback tile-opened(int);
+    // How many tiles a row holds (Up/Down move by it).
+    callback columns(int);
+    callback key(string, bool, bool) -> bool;
+
+    public function focus-grid() {
+        fs.focus();
+    }
+
+    property <int> cols: Math.max(1, Math.floor((root.width - 2 * TileSize.pad + TileSize.gap) / (TileSize.min-width + TileSize.gap)));
+    property <length> tw: (root.width - 2 * TileSize.pad - (root.cols - 1) * TileSize.gap) / root.cols;
+    property <int> rows: Math.ceil(root.tiles.length / root.cols);
+    changed cols => { root.columns(root.cols); }
+    init => { root.columns(root.cols); }
+
+    changed scroll-seq => { later.running = true; }
+    // Deferred a tick: the grid lays new tiles out first (VIBEWARE.md).
+    later := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (root.scroll-to >= 0) {
+                let top = TileSize.pad + Math.floor(root.scroll-to / root.cols) * (TileSize.height + TileSize.gap);
+                if (top < -sv.content-y) {
+                    sv.content-y = -(top - TileSize.pad);
+                } else if (top + TileSize.height > -sv.content-y + sv.visible-height) {
+                    sv.content-y = -(top + TileSize.height + TileSize.pad - sv.visible-height);
+                }
+            }
+        }
+    }
+
+    fs := FocusScope {
+        accessible-role: list;
+        accessible-label: "Hosts";
+        focus-on-tab-navigation: !root.inert;
+        key-pressed(e) => {
+            if (root.key(e.text, e.modifiers.control, e.modifiers.shift)) {
+                return accept;
+            }
+            reject
+        }
+        sv := ScrollView {
+            content-width: root.width;
+            content-height: Math.max(self.visible-height, 2 * TileSize.pad + root.rows * (TileSize.height + TileSize.gap) - TileSize.gap);
+            for t[i] in root.tiles: Tile {
+                x: TileSize.pad + Math.mod(i, root.cols) * (root.tw + TileSize.gap);
+                y: TileSize.pad + Math.floor(i / root.cols) * (TileSize.height + TileSize.gap);
+                width: root.tw;
+                height: TileSize.height;
+                t: t;
+                clicked => {
+                    fs.focus();
+                    root.tile-clicked(t.index);
+                }
+                opened => { root.tile-opened(t.index); }
+            }
+        }
+    }
+    if root.tiles.length == 0 && root.note != "": Text {
+        x: 40px;
+        width: root.width - 80px;
+        text: root.note;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-size: Type.small;
+        color: Theme.ink-3;
+    }
+}

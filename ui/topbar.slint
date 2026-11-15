@@ -1,0 +1,188 @@
+// The top bar: the list (pick, save as, delete, edit), Start / Stop, the interval, the change
+// window's marks, Re-resolve, Export log, theme and About. It draws; Rust decides.
+
+import { Theme, Type, Icons, Button, ButtonKind, IconButton, Select } from "@vibeware";
+import { Brand } from "brand.slint";
+import { AppIcons } from "app-icons.slint";
+
+export component TopBar inherits Rectangle {
+    in property <[string]> lists;
+    in property <int> list-index: -1;
+    in property <string> list-placeholder;
+    in property <bool> running;
+    in property <bool> has-hosts;
+    in property <int> interval: 2;
+    in property <bool> marked;
+    in property <bool> can-reresolve;
+    in property <bool> has-events;
+    in property <bool> inert;
+
+    callback list-picked(int);
+    callback save-as();
+    callback delete-list();
+    callback edit-list();
+    callback start-clicked();
+    callback interval-picked(int);
+    callback mark-clicked();
+    callback reresolve();
+    callback export-log();
+    callback toggle-theme();
+    callback about();
+
+    height: 48px;
+    background: Theme.bg;
+
+    public function close-popups() {
+        list.close();
+        iv.close();
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        spacing: 8px;
+        Brand {}
+        Rectangle { width: 10px; }
+        VerticalLayout {
+            alignment: center;
+            list := Select {
+                width: 200px;
+                label: "List";
+                options: root.lists;
+                selected: root.list-index;
+                placeholder: root.list-placeholder;
+                empty-text: "No saved lists yet";
+                controlled: true;
+                inert: root.inert;
+                changed(i) => { root.list-picked(i); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: AppIcons.save-as;
+                label: "Save list as";
+                tooltip: "Save the list as…";
+                enabled: root.has-hosts;
+                inert: root.inert;
+                clicked => { root.save-as(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.trash;
+                label: "Delete list";
+                tooltip: "Delete the saved list";
+                enabled: root.list-index >= 0;
+                inert: root.inert;
+                clicked => { root.delete-list(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Edit list";
+                icon: Icons.edit;
+                tooltip: "Paste or edit the hosts";
+                inert: root.inert;
+                clicked => { root.edit-list(); }
+            }
+        }
+        Rectangle {
+            width: 1px;
+            background: Theme.line;
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: root.running ? "Stop" : "Start";
+                icon: root.running ? Icons.stop : AppIcons.play;
+                kind: root.running ? ButtonKind.secondary : ButtonKind.primary;
+                tooltip: root.running ? "Stop probing" : "Start probing every host (each round trip timed to the microsecond, send to answer)";
+                enabled: root.running || root.has-hosts;
+                inert: root.inert;
+                clicked => { root.start-clicked(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            iv := Select {
+                width: 84px;
+                label: "Interval";
+                options: ["0.2 s", "0.5 s", "1 s", "2 s", "5 s", "10 s"];
+                selected: root.interval;
+                mono: true;
+                controlled: true;
+                inert: root.inert;
+                changed(i) => { root.interval-picked(i); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: root.marked ? "Mark end" : "Mark start";
+                icon: AppIcons.flag;
+                label: root.marked ? "Mark end of change window" : "Mark start of change window";
+                tooltip: root.marked ? "Mark the end of the change window: every host's outages inside it go to the log" : "Mark the start of the change window: every host's baseline goes to the log";
+                active: root.marked;
+                enabled: root.running;
+                inert: root.inert;
+                clicked => { root.mark-clicked(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.refresh;
+                label: "Re-resolve";
+                tooltip: "Look every name up again (changes go to the log)";
+                enabled: root.can-reresolve;
+                inert: root.inert;
+                clicked => { root.reresolve(); }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: AppIcons.export;
+                label: "Export log";
+                tooltip: "Export the log as CSV…";
+                enabled: root.has-events;
+                inert: root.inert;
+                clicked => { root.export-log(); }
+            }
+        }
+        Rectangle {
+            width: 1px;
+            background: Theme.line;
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.theme;
+                label: "Theme";
+                tooltip: Theme.dark ? "Light theme" : "Dark theme";
+                inert: root.inert;
+                clicked => { root.toggle-theme(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.info;
+                label: "About";
+                tooltip: "About VibePing";
+                inert: root.inert;
+                clicked => { root.about(); }
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line;
+    }
+}

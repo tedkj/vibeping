@@ -1,0 +1,325 @@
+// VibePing's main window. Layout and drawing only; every decision is made in Rust.
+
+import { Theme, Type, TipLayer, Toast, ToastKind } from "@vibeware";
+import { AboutDialog, CheckRow } from "brand.slint";
+import { TopBar } from "topbar.slint";
+import { SummaryStrip } from "summary.slint";
+import { TileGrid } from "tiles.slint";
+import { EventLog, DetailPanel } from "bottom.slint";
+import { EditListDialog, SaveAsDialog, AskDialog } from "dialogs.slint";
+import { TileRow, EventRow, SummaryInfo, DetailInfo, StatItem } from "types.slint";
+
+export { TileRow, EventRow, SummaryInfo, DetailInfo, StatItem }
+
+export struct ToastItem {
+    id: int,
+    text: string,
+    kind: ToastKind,
+    action: string,
+}
+
+// Which dialog is open (one at a time).
+export enum DialogKind { none, edit, save-as, delete, close }
+
+export component AppWindow inherits Window {
+    title: root.window-title;
+    icon: @image-url("../assets/app-128.png");
+    preferred-width: 1240px;
+    preferred-height: 780px;
+    min-width: 1060px;
+    min-height: 640px;
+    // The board's colour: it covers most of the window (one fill per region, VIBEWARE.md). The
+    // bars and panels draw their own.
+    background: Theme.surface;
+    default-font-family: Type.ui;
+    default-font-size: Type.small;
+    default-font-weight: Type.regular;
+
+    in property <string> window-title: "VibePing";
+    in property <string> version;
+    in property <string> status-left;
+    in property <bool> status-warn;
+    in property <string> status-right;
+    in property <[ToastItem]> toasts;
+    in-out property <bool> about-open;
+    // About's version line and its install check (the controller's words and states).
+    in property <string> about-line;
+    in property <[CheckRow]> check-rows;
+    in property <bool> checking;
+    in property <bool> checked;
+    in-out property <DialogKind> dialog;
+
+    // ---- the bar ----
+    in property <[string]> lists;
+    in property <int> list-index: -1;
+    in property <string> list-placeholder;
+    in property <bool> running;
+    in property <bool> has-hosts;
+    in property <int> interval: 2;
+    in property <bool> marked;
+    in property <bool> can-reresolve;
+    in property <bool> has-events;
+
+    // ---- the board ----
+    in property <SummaryInfo> summary;
+    in property <int> sort;
+    in property <[TileRow]> tiles;
+    in property <string> tiles-note;
+    in property <int> scroll-to: -1;
+    in property <int> scroll-seq;
+    in property <[EventRow]> events;
+    in property <string> events-title: "EVENTS";
+    in property <string> events-note;
+    in property <DetailInfo> detail;
+    in property <[StatItem]> stats;
+    in property <[EventRow]> detail-events;
+    in property <string> detail-hint;
+
+    // ---- the dialogs ----
+    in-out property <string> edit-text;
+    in property <int> edit-family;
+    in property <string> edit-note;
+    in property <bool> edit-ok;
+    in-out property <string> save-name;
+    in property <string> save-note;
+    in property <bool> save-ok;
+    in property <string> ask-title;
+    in property <string> ask-text;
+    in property <string> ask-yes;
+    in property <string> ask-other;
+    in property <bool> ask-danger;
+
+    callback toggle-theme();
+    // About: "Check this install" pressed (the controller runs it on a worker, once at a time),
+    // and the website link.
+    callback check-install();
+    callback open-site();
+    callback toast-action(int);
+    callback toast-dismissed(int);
+    // A dialog or About closed: toasts behind it get their full time again (a toast in sight
+    // but out of reach must not expire).
+    callback dialogs-closed();
+    callback copy-text(string) -> bool;
+    callback list-picked(int);
+    callback save-as();
+    callback delete-list();
+    callback edit-list();
+    callback start-clicked();
+    callback interval-picked(int);
+    callback mark-clicked();
+    callback reresolve();
+    callback export-log();
+    callback sort-picked(int);
+    callback tile-clicked(int);
+    callback tile-opened(int);
+    callback columns(int);
+    // A key nothing focused took: arrows, Escape. True when Rust used it.
+    callback key(string, bool, bool) -> bool;
+    callback chart-resized(length, length);
+    callback edit-edited(string);
+    callback edit-family-picked(int);
+    callback edit-apply();
+    callback save-edited(string);
+    callback save-confirm();
+    callback ask-yes-clicked();
+    callback ask-other-clicked();
+    callback dialog-cancel();
+    // Escape in the paste box or the name field: true when it put the text back.
+    callback edit-escaped() -> bool;
+    callback save-escaped() -> bool;
+
+    property <bool> blocked: root.about-open || root.dialog != DialogKind.none;
+
+    changed blocked => {
+        if (!self.blocked) {
+            root.dialogs-closed();
+            grid.focus-grid();
+        }
+    }
+
+    // Keys that come up from wherever the focus is (buttons, the grid).
+    keys := FocusScope {
+        focus-on-click: false;
+        // The window's key catcher is no Tab stop: a Tab past a dialog's last button must not land
+        // here, where Escape would not reach the dialog (About v2 has three stops; 2026-11-04).
+        focus-on-tab-navigation: false;
+        key-pressed(e) => {
+            if (!root.blocked && root.key(e.text, e.modifiers.control, e.modifiers.shift)) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            bar := TopBar {
+                lists: root.lists;
+                list-index: root.list-index;
+                list-placeholder: root.list-placeholder;
+                running: root.running;
+                has-hosts: root.has-hosts;
+                interval: root.interval;
+                marked: root.marked;
+                can-reresolve: root.can-reresolve;
+                has-events: root.has-events;
+                inert: root.blocked;
+                list-picked(i) => { root.list-picked(i); }
+                save-as => { root.save-as(); }
+                delete-list => { root.delete-list(); }
+                edit-list => { root.edit-list(); }
+                start-clicked => { root.start-clicked(); }
+                interval-picked(i) => { root.interval-picked(i); }
+                mark-clicked => { root.mark-clicked(); }
+                reresolve => { root.reresolve(); }
+                export-log => { root.export-log(); }
+                toggle-theme => { root.toggle-theme(); }
+                about => {
+                    bar.close-popups();
+                    root.about-open = true;
+                }
+            }
+
+            SummaryStrip {
+                s: root.summary;
+                sort: root.sort;
+                inert: root.blocked;
+                sort-picked(i) => { root.sort-picked(i); }
+            }
+
+            grid := TileGrid {
+                vertical-stretch: 1;
+                tiles: root.tiles;
+                note: root.tiles-note;
+                inert: root.blocked;
+                scroll-to: root.scroll-to;
+                scroll-seq: root.scroll-seq;
+                tile-clicked(i) => { root.tile-clicked(i); }
+                tile-opened(i) => { root.tile-opened(i); }
+                columns(n) => { root.columns(n); }
+                key(t, c, s) => { root.key(t, c, s) }
+            }
+
+            Rectangle { height: 1px; background: Theme.line; }
+
+            // The log and the detail.
+            HorizontalLayout {
+                height: 230px;
+                EventLog {
+                    horizontal-stretch: 1;
+                    events: root.events;
+                    title: root.events-title;
+                    note: root.events-note;
+                }
+                DetailPanel {
+                    width: 500px;
+                    d: root.detail;
+                    stats: root.stats;
+                    events: root.detail-events;
+                    hint: root.detail-hint;
+                    chart-resized(w, h) => { root.chart-resized(w, h); }
+                }
+            }
+
+            // ---- the status line ----
+            Rectangle {
+                height: 26px;
+                background: Theme.bg;
+                Rectangle { y: 0; height: 1px; background: Theme.line; }
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 12px;
+                    Text {
+                        text: root.status-left;
+                        font-family: Type.mono;
+                        color: root.status-warn ? Theme.danger-text : Theme.ink-3;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                    }
+                    Text {
+                        text: root.status-right;
+                        font-family: Type.mono;
+                        color: Theme.ink-3;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    // Toasts, bottom right, newest at the bottom: above the detail panel.
+    VerticalLayout {
+        x: root.width - self.width - 14px;
+        y: root.height - self.height - 230px - 40px;
+        width: 380px;
+        height: self.preferred-height;
+        spacing: 8px;
+        for t in root.toasts: Toast {
+            text: t.text;
+            kind: t.kind;
+            action: t.action;
+            inert: root.blocked;
+            action-clicked => { root.toast-action(t.id); }
+            dismissed => { root.toast-dismissed(t.id); }
+            copy => { root.copy-text(t.text) }
+        }
+    }
+
+    if root.dialog == DialogKind.edit: EditListDialog {
+        width: root.width;
+        height: root.height;
+        text <=> root.edit-text;
+        family: root.edit-family;
+        note: root.edit-note;
+        ok: root.edit-ok;
+        has-text: root.edit-text != "";
+        edited(t) => { root.edit-edited(t); }
+        family-picked(i) => { root.edit-family-picked(i); }
+        apply => { root.edit-apply(); }
+        cancel => { root.dialog-cancel(); }
+        escaped => { root.edit-escaped() }
+    }
+
+    if root.dialog == DialogKind.save-as: SaveAsDialog {
+        width: root.width;
+        height: root.height;
+        name <=> root.save-name;
+        note: root.save-note;
+        ok: root.save-ok;
+        edited(t) => { root.save-edited(t); }
+        save => { root.save-confirm(); }
+        cancel => { root.dialog-cancel(); }
+        escaped => { root.save-escaped() }
+    }
+
+    if root.dialog == DialogKind.delete || root.dialog == DialogKind.close: AskDialog {
+        width: root.width;
+        height: root.height;
+        title: root.ask-title;
+        text: root.ask-text;
+        yes: root.ask-yes;
+        other: root.ask-other;
+        danger: root.ask-danger;
+        yes-clicked => { root.ask-yes-clicked(); }
+        other-clicked => { root.ask-other-clicked(); }
+        cancel => { root.dialog-cancel(); }
+    }
+
+    if root.about-open: AboutDialog {
+        width: root.width;
+        height: root.height;
+        line: root.about-line;
+        rows: root.check-rows;
+        checking: root.checking;
+        checked: root.checked;
+        check => { root.check-install(); }
+        open-site => { root.open-site(); }
+        closed => { root.about-open = false; }
+    }
+
+    TipLayer {
+        width: root.width;
+        height: root.height;
+    }
+}

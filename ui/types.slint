@@ -1,0 +1,69 @@
+// The rows and records Rust hands the window. Every string is formatted in Rust; the .slint files
+// only lay them out.
+
+// One host's tile.
+export struct TileRow {
+    index: int,          // the host's index on the board
+    title: string,       // the label, or the name or address
+    addr: string,        // the address pinged (mono), or why there is none
+    rtt: string,         // the last round trip, "—" before any, "lost" when the last probe was
+    loss: string,        // "0 % loss" over the last 100 probes, "" before any
+    state: string,       // the state as a word (never colour alone)
+    tone: int,           // 0 quiet, 1 ok, 2 warn, 3 danger
+    scale: string,       // the sparkline's top value, "4 ms"
+    bars: string,        // the sparkline: one 2 px bar per probe (path commands, pixel grid)
+    ticks: string,       // its lost probes
+    selected: bool,
+    a11y: string,        // what a screen reader says after the title
+}
+
+// One line of the event log (or of a host's own events).
+export struct EventRow {
+    time: string,
+    host: string,
+    text: string,
+    duration: string,
+    tone: int,
+}
+
+// The summary strip: the board at a glance.
+export struct SummaryInfo {
+    hosts: string,
+    hosts-sub: string,
+    answering: string,
+    answering-sub: string,
+    down: string,
+    down-tone: int,
+    outages: string,
+    outages-sub: string,
+    longest: string,
+    longest-sub: string,
+    window: string,      // the change window's length; "" when none is open
+    window-sub: string,
+}
+
+export struct StatItem {
+    caption: string,
+    value: string,
+}
+
+// The detail panel: the selected host.
+export struct DetailInfo {
+    shown: bool,
+    title: string,
+    addr: string,
+    state: string,
+    tone: int,
+    note: string,        // why it has no address, or its last loss's reason
+    // The chart, in pixels of its own box (Rust knows its size through `chart-resized`).
+    grid: string,
+    range: string,
+    avg: string,
+    loss: string,
+    y-top: string,
+    y-mid: string,
+    y-top-at: length,
+    y-mid-at: length,
+    x-left: string,
+    empty: string,
+}
