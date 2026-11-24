@@ -4,10 +4,11 @@
 //!
 //! The engine (`hosts`, `stats`, `board`, `icmp`, `clock`) measures; `log` and `export` say what
 //! happened; `lists` keeps the saved lists; `controller` ties it to the window, which only lays
-//! out and draws.
+//! out and draws. `cli` is the same engine without the window, for scripts and agents.
 
 pub mod board;
 pub mod check;
+pub mod cli;
 pub mod clock;
 pub mod controller;
 pub mod export;

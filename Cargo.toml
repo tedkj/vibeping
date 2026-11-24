@@ -17,6 +17,12 @@ doctest = false
 name = "vibeping"
 path = "src/main.rs"
 
+# VibePing-cli.exe: the command line for scripts and agents (src/cli.rs), a console program
+# beside the window's exe. tests/pe.rs checks it is the one other bin.
+[[bin]]
+name = "vibeping-cli"
+path = "src/bin/vibeping-cli.rs"
+
 [features]
 # Startup hooks for measurements and live checks (VIBEPING_DEV_*). Never in a shipped build.
 dev-hooks = []

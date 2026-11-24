@@ -15,11 +15,23 @@ fn main() {
 /// Delay-loaded (the install check's network, signature and certificate DLLs).
 const DELAYED: [&str; 3] = ["winhttp.dll", "wintrust.dll", "crypt32.dll"];
 
-/// The exe's icon, version information and manifest.
+/// Each exe's icon, version information and manifest: the window's and the command line's
+/// (VibePing-cli.exe, the console companion), with their own description and file name.
 fn windows_resources() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
+    let out = resource_file("app.rc", "VibePing", "VibePing", "VibePing.exe");
+    let cli = resource_file("cli.rc", "VibePing command line", "VibePing-cli", "VibePing-cli.exe");
+    println!("cargo:rerun-if-changed=assets");
+    link_hardening();
+    embed_resource::compile_for(&out, ["vibeping"], embed_resource::NONE).manifest_required().unwrap();
+    embed_resource::compile_for(&cli, ["vibeping-cli"], embed_resource::NONE).manifest_required().unwrap();
+}
+
+/// One exe's resource script in OUT_DIR: the app's icon and manifest (asInvoker), and version
+/// information with this description, internal name and original file name.
+fn resource_file(name: &str, description: &str, internal: &str, original: &str) -> PathBuf {
     let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets");
     let version = std::env::var("CARGO_PKG_VERSION").unwrap();
     let mut n: Vec<u16> = version.split(['.', '-', '+']).take(3).map(|p| p.parse().unwrap_or(0)).collect();
@@ -42,11 +54,11 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "Ted K. Johansen"
-      VALUE "FileDescription", "VibePing"
+      VALUE "FileDescription", "{description}"
       VALUE "FileVersion", "{version}"
-      VALUE "InternalName", "VibePing"
+      VALUE "InternalName", "{internal}"
       VALUE "LegalCopyright", "Ted K. Johansen"
-      VALUE "OriginalFilename", "VibePing.exe"
+      VALUE "OriginalFilename", "{original}"
       VALUE "ProductName", "VibePing"
       VALUE "ProductVersion", "{version}"
     END
@@ -60,9 +72,13 @@ END
         icon = path("app.ico"),
         manifest = path("app.manifest"),
     );
-    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("app.rc");
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join(name);
     std::fs::write(&out, rc).unwrap();
-    println!("cargo:rerun-if-changed=assets");
+    out
+}
+
+/// The link flags of both exes.
+fn link_hardening() {
     // DLL hardening (VibeLink LINK-1): the loader takes the exe's static imports from System32
     // only, never from the exe's own folder (a USB stick's, or the per-user install folder).
     // LOAD_LIBRARY_SEARCH_SYSTEM32; tests/pe.rs checks the load config carries it.
@@ -70,13 +86,12 @@ END
         println!("cargo:rustc-link-arg=/DEPENDENTLOADFLAG:0x800");
         // The DLLs only About's install check uses load when it first runs, not at every start:
         // after `main`'s SetDefaultDllDirectories, so from System32 only (tests/pe.rs checks
-        // they are delay-loaded). The exe only; its unit-test build calls none of them, so the
-        // linker's "nothing to delay-load" (LNK4199) is not a warning there.
+        // they are delay-loaded). The exes only; the unit-test builds call none of them, nor does
+        // the command line, so the linker's "nothing to delay-load" (LNK4199) is not a warning.
         for dll in DELAYED {
             println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}");
         }
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
         println!("cargo:rustc-link-arg-bins=/IGNORE:4199");
     }
-    embed_resource::compile_for(&out, ["vibeping"], embed_resource::NONE).manifest_required().unwrap();
 }

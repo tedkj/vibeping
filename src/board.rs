@@ -149,6 +149,17 @@ pub enum NoteKind {
     NoEnd,
 }
 
+/// One probe as it was counted, with the change it made (the command line's report and its
+/// samples file: `Board::tap`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Probe {
+    pub host: usize,
+    pub at_ms: u64,
+    pub wall_ms: i64,
+    pub result: Result<u32, Loss>,
+    pub change: Option<Change>,
+}
+
 /// A probe out, waiting for its end or for an earlier one of its host.
 #[derive(Clone, Copy, Debug)]
 struct Pending {
@@ -243,6 +254,9 @@ pub struct Board {
     pub no_handle: [Option<u32>; 2],
     /// Bumped on every change.
     pub version: u64,
+    /// Every counted probe, in the order counted, while some reader takes them (the command line;
+    /// the window keeps it None: its numbers are the hosts' own).
+    pub tap: Option<Vec<Probe>>,
 }
 
 impl Board {
@@ -269,6 +283,7 @@ impl Board {
             no_end_told: false,
             no_handle: [None; 2],
             version: 1,
+            tap: None,
         }
     }
 
@@ -515,12 +530,17 @@ impl Board {
     fn commit(&mut self, i: usize) {
         let mut changes = Vec::new();
         let h = &mut self.hosts[i];
+        let tap = &mut self.tap;
         while let Some(p) = h.pending.get(&h.next_commit).copied() {
             let Some(r) = p.result else { break };
             h.pending.remove(&h.next_commit);
             h.next_commit += 1;
             if let Some(r) = r {
-                changes.extend(h.stats.record(p.at_ms, p.wall_ms, r));
+                let change = h.stats.record(p.at_ms, p.wall_ms, r);
+                if let Some(t) = tap.as_mut() {
+                    t.push(Probe { host: i, at_ms: p.at_ms, wall_ms: p.wall_ms, result: r, change });
+                }
+                changes.extend(change);
             }
         }
         self.touch(i);

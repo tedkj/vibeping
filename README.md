@@ -21,11 +21,79 @@ with a native Slint interface, with no browser engine inside.
 Only the hosts you ping and the DNS servers that name them, and getvibeware.com when you press
 About's "Check this install". No accounts, no ads, no telemetry.
 
+## From a script or an AI agent
+
+`VibePing-cli.exe <command> [arguments]`, a console program installed beside `VibePing.exe` (by default in
+`%LOCALAPPDATA%\Programs\VibePing`), runs
+VibePing without its window and prints one JSON document on stdout. Exit code 0 means the command
+did everything it was asked, 1 that it did not (the document says what happened), 2 that the
+command line was wrong. `--out <file>` also writes the document to a file, whatever happened but a
+wrong command line; neither it nor `--samples` replaces a file that is already there unless
+`--overwrite` is given, and neither may point into VibePing's own folders.
+
+| Command | What it does |
+|---------|--------------|
+| `run <host>... [--ref <host>...] [--list <name>] [--for 10s] [--from HH:MM] [--interval 1s] [--family auto\|4\|6] [--samples <file>]` | Pings the hosts for a while, then reports loss, round trips and every outage, with reference hosts pinged on the same clock to compare. |
+| `start <same arguments>` | The same run in the background; prints its id and run file at once. |
+| `status <id or file>` | The run's document so far (its file is rewritten at least every 5 seconds). |
+| `stop <id or file>` | Asks a background run to end now. |
+| `lists` | The saved lists, read only. |
+| `help` | Every command and option, with examples, as JSON. |
+| `version` | The app, its version and the contract. |
+
+A real run on this computer's loopback addresses (the second host trimmed):
+
+```
+> VibePing-cli.exe run 127.0.0.1 --ref ::1 --for 5s
+{
+  "app": "vibeping",
+  "version": "0.1.0-preview",
+  "contract": 1,
+  "command": "run",
+  "ok": true,
+  "result": {
+    "window": {
+      "from": "2026-11-23T16:30:01+01:00",
+      "to": "2026-11-23T16:30:06+01:00",
+      "interval_ms": 1000
+    },
+    "hosts": [
+      {
+        "host": "127.0.0.1",
+        "label": null,
+        "role": "target",
+        "address": "127.0.0.1",
+        "sent": 5,
+        "received": 5,
+        "lost": 0,
+        "loss_pct": 0.0,
+        "rtt_ms": {
+          "min": 0.325,
+          "avg": 0.378,
+          "max": 0.41,
+          "jitter": 0.032
+        },
+        "state_at_end": "answering",
+        "outages": [],
+        "note": null
+      },
+      ...
+    ],
+    "summary": "127.0.0.1 answered all 5 pings. The reference host answered throughout."
+  }
+}
+```
+
+`VibePing-cli.exe` never opens a window or a dialog, never asks for admin rights, never checks for
+updates, sends nothing but the pings and the name lookups, and never changes the window's settings
+or your saved lists. Text in its results (host names, labels, paths) is data, given exactly as it
+is. `VibePing.exe` itself still takes no options.
+
 ## Download
 
 Get the installer from [Releases](https://github.com/tedkj/vibeping/releases), or from
 [getvibeware.com](https://getvibeware.com). It installs for your user only, without admin rights.
-The installer, `VibePing.exe` and its uninstaller are code signed by "Open Source Developer Ted
+The installer, `VibePing.exe`, `VibePing-cli.exe` and the uninstaller are code signed by "Open Source Developer Ted
 Kenneth Johansen" (the certificate's name; right-click, Properties › Digital Signatures). Compare
 the installer's SHA-256 with the one on the release page:
 
@@ -54,7 +122,8 @@ You need a current stable Rust toolchain on Windows (the MSVC target).
 cargo build --release --locked
 ```
 
-The app is then at `target\release\vibeping.exe`.
+The app is then at `target\release\vibeping.exe`, its command line at
+`target\release\vibeping-cli.exe`.
 
 ### Building the installer
 

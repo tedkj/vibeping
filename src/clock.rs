@@ -203,7 +203,32 @@ pub fn local(wall_ms: i64) -> Local {
     Local { offset_min: off.clamp(-24 * 60, 24 * 60) as i32, ..parts }
 }
 
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+/// How the command line turns a local date and time into a wall-clock moment (the tests use
+/// `utc_wall`). Any answer; a time the clocks skip that day is caught by turning it back.
+pub type FromLocal = fn(&Local) -> Option<i64>;
+
+/// A UTC date and time as wall-clock milliseconds (`utc`'s inverse).
+pub fn utc_wall(l: &Local) -> Option<i64> {
+    let days = days_from_civil(l.year as i64, l.month as i64, l.day as i64);
+    Some((days * 86_400 + l.hour as i64 * 3600 + l.minute as i64 * 60 + l.second as i64) * 1000)
+}
+
+/// A local date and time as a wall-clock moment, by the time zone rules of that day (summer time
+/// included): `TzSpecificLocalTimeToSystemTime` on the current zone. None when Windows cannot say.
+pub fn local_wall(l: &Local) -> Option<i64> {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime};
+    let local = SYSTEMTIME { wYear: l.year, wMonth: l.month as u16, wDayOfWeek: 0, wDay: l.day as u16, wHour: l.hour as u16, wMinute: l.minute as u16, wSecond: l.second as u16, wMilliseconds: 0 };
+    let mut u: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    let mut ft = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    // SAFETY: plain structs in, plain structs out; a null zone means the current one.
+    let ok = unsafe { TzSpecificLocalTimeToSystemTime(std::ptr::null(), &local, &mut u) != 0 && SystemTimeToFileTime(&u, &mut ft) != 0 };
+    let ticks = ((ft.dwHighDateTime as i64) << 32) | ft.dwLowDateTime as i64;
+    ok.then(|| ticks / 10_000 - 11_644_473_600_000)
+}
+
+/// Days since 1970-01-01 of a civil date (Howard Hinnant's algorithm).
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
     let yoe = y.rem_euclid(400);
