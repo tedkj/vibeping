@@ -139,7 +139,8 @@ const START: Cmd = Cmd {
     result: "summary; run { id, file, pid, pid_started (the process's start, ms since 1970: with pid it names the process), from, to } (from and to as planned). start answers only once the background copy holds its place (one of the slots and the run's lock), so ok means the run has begun. Paths and output files of the run are made absolute.",
     notes: &[
         "A background copy of VibePing does the run (no window, not tied to the caller). VibePing starts run: start run <hosts> [run's options].",
-        "The run file holds the run's document (as for run, plus state (waiting | running | done | stopped | failed), started, run { id, file, pid, pid_started, from, to }, marks), rewritten whole at least every 5 seconds, so it is always readable. Run files live in the app's runs folder (or at start's --out) and go after 30 days.",
+        "The run file holds the run's document (as for run, plus state (waiting | running | done | stopped | failed), started, run { id, file, pid, pid_started, from, to }, marks), rewritten whole at least every 5 seconds, so it is always readable. Run files live in the app's runs folder (or at start's --out) and go after 30 days. A link at VibePing's own runs folder refuses background runs.",
+        "While a run is going its file is replaced whole now and then: a reader that finds it missing for an instant should try once more.",
         "At most 4 runs go on at once: at the cap start is refused with error busy (state cap) and the live run ids in error.items, also when another start took the last slot first. A live run's file is refused as --out (state live_run).",
         "A background run's run file is rewritten through a temporary file in the runs folder (beside the file when --out is on another drive); the samples file and the export go through a temporary ~<hex>.tmp inside their own folder, removed on every failure (a run killed mid-write can leave one there).",
     ],
@@ -209,6 +210,8 @@ const STATES: &[&str] = &[
     "not_text", "bad_list", "damaged", "samples_cut", "ended_early", "not_finished", "not_taken", "pending", "bad_body", "bad_name", "bad_config", "live_run", "relative_place", "cap", "running", "waiting", "done",
     "stopped", "failed", "gone", "not_run_file", "not_ours", "other_build", "needs_admin", "not_ended", "slot_broken", "lock_broken", "moved", "record_broken", "place_refused", "place_unpinned", "not_begun", "ended_at_start", "not_prepared",
     "bad_settle", "mark_late", "window_open", "no_window", "not_started", "unreadable", "ended",
+    // The guard's walk words (`cli_guard::WALK_STATES`): the runs folder refused.
+    "network", "odd_name", "placeholder", "too_deep",
 ];
 
 /// VibePing's command line as `cli_core` takes it.
@@ -2405,15 +2408,17 @@ fn runs(call: &Call, svc: &Services) -> Result<J, Failure> {
     let cfg = svc.runs_config();
     let limit = call.parsed().number("--limit").unwrap_or(20) as usize;
     let mut going = 0;
-    // Each row rebuilt as it is read; the document goes right after (no pile of documents).
-    let listing = cli_runs::list(&cfg, &RunHost { svc, call }, limit, |id, file, run, held| {
+    // Each row rebuilt as it is read; the document goes right after (no pile of documents). A runs
+    // folder refused (a link at it or at the data folder, a share, ...) is that refusal, never "no
+    // runs"; one that is simply not there is no runs.
+    let listing = cli_runs::list_checked(&cfg, &RunHost { svc, call }, limit, |id, file, run, held| {
         let r = rebuilt(&run, file).ok().filter(|r| r.run.as_ref().is_some_and(|m| m.id == id))?;
         let state = r.state.unwrap_or(RunState::Failed);
         going += (run.going && !run.stale(held)) as usize;
         let refs = r.hosts.iter().filter(|h| h.reference).count();
         let (from, to) = r.window.as_ref().map_or((None, None), |w| (Some(w.from.clone()), Some(w.to.clone())));
         Some(obj! { "id" => id, "file" => shown(file, svc).to_string_lossy().into_owned(), "state" => state.word(), "stale" => run.stale(held), "from" => from, "to" => to, "hosts" => r.hosts.len() - refs, "references" => refs, "summary" => r.summary() })
-    });
+    })?;
     let (rows, total, skipped, more) = (listing.rows, listing.total, listing.skipped, listing.more);
     let summary = match (total, rows.len()) {
         (0, _) => "There are no runs.".to_string(),
