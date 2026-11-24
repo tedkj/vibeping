@@ -19,8 +19,9 @@ fn main() {
         use windows_sys::Win32::System::Diagnostics::Debug::{GetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode};
         SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     }
-    // The command, its document on stdout, its exit code (tests/pe.rs checks this is all).
-    std::process::exit(vibeping::cli::run(std::env::args_os().skip(1).collect(), vibeping::cli::Services::system(folders())));
+    // The command, its document on stdout, its exit code (tests/pe.rs checks this is all); the
+    // services are built inside the command line's run, after its panic hook is in place.
+    std::process::exit(vibeping::cli::run(std::env::args_os().skip(1).collect(), || vibeping::cli::Services::system(folders())));
 }
 
 /// The app's folders, the window's own (`host::paths`).

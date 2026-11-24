@@ -25,61 +25,84 @@ About's "Check this install". No accounts, no ads, no telemetry.
 
 `VibePing-cli.exe <command> [arguments]`, a console program installed beside `VibePing.exe` (by default in
 `%LOCALAPPDATA%\Programs\VibePing`), runs
-VibePing without its window and prints one JSON document on stdout. Exit code 0 means the command
-did everything it was asked, 1 that it did not (the document says what happened), 2 that the
-command line was wrong. `--out <file>` also writes the document to a file, whatever happened but a
-wrong command line; neither it nor `--samples` replaces a file that is already there unless
-`--overwrite` is given, and neither may point into VibePing's own folders.
+VibePing without its window and prints one JSON document on stdout (contract 2: every document
+also says whether the caller's token is `elevated`: true, false, or null when it cannot be read; VibePing works the same either way). Exit code
+0 means the command did everything it was asked, 1 that it did not (the document says what
+happened; `partial` means some of it was done and the result is kept), 2 that the command line was
+wrong. Refusals carry a code word in `error.state`. `--out <file>` (`.json`) also writes the
+document to a file, whatever happened but a wrong command line. Every file option takes only its
+own extension (`--out` `.json`, `--samples` and `--export` `.csv`), never replaces a file that is
+already there unless `--overwrite` is given, and never points into VibePing's own folders. Every
+path is judged by its text before anything is opened: drive paths (mapped drive letters too) are
+taken, a `\\server\share\...` path only on a server this logon session has a drive letter mapped
+to, and device paths, other share forms and alternate streams are refused.
 
 | Command | What it does |
 |---------|--------------|
-| `run <host>... [--ref <host>...] [--list <name>] [--for 10s] [--from HH:MM] [--interval 1s] [--family auto\|4\|6] [--samples <file>]` | Pings the hosts for a while, then reports loss, round trips and every outage, with reference hosts pinged on the same clock to compare. |
-| `start <same arguments>` | The same run in the background; prints its id and run file at once. |
-| `status <id or file>` | The run's document so far (its file is rewritten at least every 5 seconds). |
-| `stop <id or file>` | Asks a background run to end now. |
+| `run <host>... [--file <list>] [--ref <host>...] [--list <name>] [--for 10s] [--from HH:MM] [--baseline 5m] [--interval 1s] [--family auto\|4\|6] [--outages 10] [--samples <file.csv>] [--export <file.csv>]` | Pings the hosts for a while, then reports loss, round trips (median and 95th percentile too), short drops and every outage, with reference hosts pinged on the same clock to compare. `--baseline` pings before `--from` and marks the change window there, as the window's Mark start does. `--export` writes the window's log CSV. |
+| `start run <same arguments>` | The same run in the background; prints its id and run file at once. At most 4 at a time (then `busy`, with the live ids). |
+| `status <id or file>` | The run's answer so far, rebuilt from its run file (checked field by field, the summary made again). |
+| `stop <id>` | Asks a background run to end now. |
+| `mark <id> start\|end` | Mark start / Mark end on a background run, at the moment you ask (refused when the run takes it over 30 seconds later). |
+| `runs [--limit 20]` | The runs, newest first, wherever each run file lives (the runs folder or `start --out`). |
 | `lists` | The saved lists, read only. |
-| `help` | Every command and option, with examples, as JSON. |
+| `help [command]` | Every command and option, with examples, as JSON (made from the same table the command line is read by); with a command's name, that command only. |
 | `version` | The app, its version and the contract. |
 
-A real run on this computer's loopback addresses (the second host trimmed):
+A real run on this computer's loopback addresses (the second host and the totals trimmed):
 
 ```
-> VibePing-cli.exe run 127.0.0.1 --ref ::1 --for 5s
+> VibePing-cli.exe run 127.0.0.1 --ref ::1 --for 3s
 {
   "app": "vibeping",
   "version": "0.1.0-preview",
-  "contract": 1,
+  "contract": 2,
+  "elevated": false,
   "command": "run",
   "ok": true,
   "result": {
+    "summary": "127.0.0.1 answered all 3 pings. The reference host answered throughout.",
     "window": {
-      "from": "2026-11-23T16:30:01+01:00",
-      "to": "2026-11-23T16:30:06+01:00",
+      "from": "2026-11-24T03:46:10+01:00",
+      "to": "2026-11-24T03:46:13+01:00",
       "interval_ms": 1000
     },
+    "totals": { ... },
     "hosts": [
       {
         "host": "127.0.0.1",
         "label": null,
         "role": "target",
         "address": "127.0.0.1",
-        "sent": 5,
-        "received": 5,
+        "sent": 3,
+        "received": 3,
         "lost": 0,
         "loss_pct": 0.0,
+        "late": 0,
+        "skipped": 0,
         "rtt_ms": {
-          "min": 0.325,
-          "avg": 0.378,
-          "max": 0.41,
-          "jitter": 0.032
+          "min": 0.369,
+          "median": 0.379,
+          "avg": 0.402,
+          "p95": 0.459,
+          "max": 0.459,
+          "jitter": 0.045
         },
         "state_at_end": "answering",
+        "drops": {
+          "count": 0,
+          "lost": 0
+        },
+        "outages_total": 0,
+        "outage_ms": 0,
+        "lost_in_outages": 0,
+        "longest_outage": null,
         "outages": [],
         "note": null
       },
       ...
     ],
-    "summary": "127.0.0.1 answered all 5 pings. The reference host answered throughout."
+    "slept_ms": 0
   }
 }
 ```

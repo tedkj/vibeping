@@ -52,6 +52,14 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_SystemInformation",
     "Win32_Globalization",
     "Win32_NetworkManagement_IpHelper",
+    # The command line's shared path guard (src/cli_guard.rs): Windows' table of this logon
+    # session's connections (NetUseEnum, local, no packet), and the file calls it names.
+    "Win32_NetworkManagement_NetManagement",
+    "Win32_Storage_FileSystem",
+    # The guard makes and renames output files inside a folder it holds open (NtCreateFile,
+    # NtSetInformationFile with a root folder handle).
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
     "Win32_Networking_WinSock",
     "Win32_Networking_WinHttp",
     "Win32_Security",
