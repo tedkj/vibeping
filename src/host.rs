@@ -13,11 +13,22 @@ pub struct Paths {
 pub const APP_ID: &str = "com.tedkj.vibeping";
 
 pub fn paths() -> Paths {
+    paths_by(&known_folder)
+}
+
+/// `paths` for the command line: the known folders fetched without Windows checking that they are
+/// there (`cli_guard::known_folder_unverified`), so a profile redirected to a share is never
+/// contacted to find its name; the companion judges the text before anything opens it.
+pub fn paths_unverified() -> Paths {
+    paths_by(&crate::cli_guard::known_folder_unverified)
+}
+
+fn paths_by(fetch: &dyn Fn(&windows_sys::core::GUID) -> Option<PathBuf>) -> Paths {
     use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_RoamingAppData};
     let env = |k: &str| std::env::var_os(k).map(PathBuf::from).unwrap_or_default();
     Paths {
-        config: known_folder(&FOLDERID_RoamingAppData).unwrap_or_else(|| env("APPDATA")).join(APP_ID),
-        local_data: known_folder(&FOLDERID_LocalAppData).unwrap_or_else(|| env("LOCALAPPDATA")).join(APP_ID),
+        config: fetch(&FOLDERID_RoamingAppData).unwrap_or_else(|| env("APPDATA")).join(APP_ID),
+        local_data: fetch(&FOLDERID_LocalAppData).unwrap_or_else(|| env("LOCALAPPDATA")).join(APP_ID),
     }
 }
 

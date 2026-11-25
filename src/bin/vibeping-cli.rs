@@ -24,10 +24,12 @@ fn main() {
     std::process::exit(vibeping::cli::run(std::env::args_os().skip(1).collect(), || vibeping::cli::Services::system(folders())));
 }
 
-/// The app's folders, the window's own (`host::paths`).
+/// The app's folders, the window's own, fetched without Windows checking that they are there
+/// (`host::paths_unverified`: a profile redirected to a share is never contacted; the command line
+/// judges the text before anything opens it).
 fn folders() -> vibeping::host::Paths {
     #[allow(unused_mut)]
-    let mut paths = vibeping::host::paths();
+    let mut paths = vibeping::host::paths_unverified();
     // Live checks only: the app's folders in a place of the developer's choosing, as the
     // window's exe takes them, so nothing touches the real profile. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
