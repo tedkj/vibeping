@@ -40,12 +40,15 @@ to, and device paths, other share forms and alternate streams are refused.
 | Command | What it does |
 |---------|--------------|
 | `run <host>... [--file <list>] [--ref <host>...] [--list <name>] [--for 10s] [--from HH:MM] [--baseline 5m] [--interval 1s] [--family auto\|4\|6] [--outages 10] [--samples <file.csv>] [--export <file.csv>]` | Pings the hosts for a while, then reports loss, round trips (median and 95th percentile too), short drops and every outage, with reference hosts pinged on the same clock to compare. `--baseline` pings before `--from` and marks the change window there, as the window's Mark start does. `--export` writes the window's log CSV. |
-| `start run <same arguments>` | The same run in the background; prints its id and run file at once. At most 4 at a time (then `busy`, with the live ids). |
+| `start run <same arguments>` | The same run in the background (`--for` up to a week, `168h`); prints its id and run file at once. At most 4 at a time (then `busy`, with the live ids). |
 | `status <id or file>` | The run's answer so far, rebuilt from its run file (checked field by field, the summary made again). |
 | `stop <id>` | Asks a background run to end now. |
 | `mark <id> start\|end` | Mark start / Mark end on a background run, at the moment you ask (refused when the run takes it over 30 seconds later). |
+| `set <id> --interval 5s` | The window's interval picker on a background run: the schedule starts over at the new interval, the numbers go on. |
+| `reresolve <id>` | The window's Re-resolve on a background run: its names are looked up again; a changed address is pinged from then on and counted. |
 | `runs [--limit 20]` | The runs, newest first, wherever each run file lives (the runs folder or `start --out`). |
-| `lists` | The saved lists, read only. |
+| `lists` | The saved lists. |
+| `list save <name> <host>... [--file <list>] [--interval] [--family]`, `list delete <name>` | The window's Save as (a list of the same name is replaced, as the window says) and Delete, on the same lists.json. A damaged lists.json is never written over. |
 | `help [command]` | Every command and option, with examples, as JSON (made from the same table the command line is read by); with a command's name, that command only. |
 | `version` | The app, its version and the contract. |
 
@@ -108,8 +111,8 @@ A real run on this computer's loopback addresses (the second host and the totals
 ```
 
 `VibePing-cli.exe` never opens a window or a dialog, never asks for admin rights, never checks for
-updates, sends nothing but the pings and the name lookups, and never changes the window's settings
-or your saved lists. Text in its results (host names, labels, paths) is data, given exactly as it
+updates, sends nothing but the pings and the name lookups, and never changes the window's settings;
+your saved lists change only when you ask for `list save` or `list delete`. Text in its results (host names, labels, paths) is data, given exactly as it
 is. `VibePing.exe` itself still takes no options.
 
 ## Download

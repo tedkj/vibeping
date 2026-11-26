@@ -25,7 +25,7 @@ use crate::cli_runs::{self, RunState};
 use crate::clock::{Clock, FakeClock, ToLocal};
 use crate::export::CsvFormat;
 use crate::hosts::{self, Entry, Family, Resolve, Target, Unresolved, clean};
-use crate::lists::Lists;
+use crate::lists::{Lists, SavedList, list_name};
 use crate::log::{HostRef, Log};
 use crate::stats::{Change, State};
 use std::collections::VecDeque;
@@ -43,7 +43,9 @@ const POLL_MS: u64 = 250;
 /// A background run rewrites its run file at least this often.
 const SAVE_MS: u64 = 5000;
 const MIN_FOR_MS: u64 = 1000;
-const MAX_FOR_MS: u64 = 24 * 3600 * 1000;
+/// A week: "watch the NAS over the weekend" in one run (the window's board runs until Stop; F25
+/// keeps an end).
+const MAX_FOR_MS: u64 = 7 * 24 * 3600 * 1000;
 const DEFAULT_FOR_MS: u64 = 10_000;
 /// `--baseline`: at most an hour of pinging before `--from`.
 const MAX_BASELINE_MS: u64 = 3600 * 1000;
@@ -102,7 +104,7 @@ const RUN: Cmd = Cmd {
         },
         Opt::value("--file", Type::Path, Def::None, "A list file as the window opens one (one host per line with an optional label after it, # comments; UTF-8, or UTF-16 with its BOM; at most 1 MB): its hosts are pinged as targets, labels kept. Read as a regular file on a disk."),
         Opt::value("--list", Type::Text("list name"), Def::None, "A saved list's name (see lists): its hosts are pinged as targets, and its interval and family apply unless --interval or --family is given. Read only."),
-        core::for_opt("10s", MAX_FOR_MS, "How long to ping (from --from when --baseline is given)."),
+        core::for_opt("10s", MAX_FOR_MS, "How long to ping (from --from when --baseline is given), up to a week (168h). A week of --samples at a short interval is a big file (about 60 bytes a probe)."),
         Opt::value("--from", Type::TimeOfDay, Def::None, "Wait until this local time today, then start. A time up to a minute ago starts at once; one longer ago is a usage error (never tomorrow). Default: start now."),
         Opt::value(
             "--baseline",
@@ -139,7 +141,7 @@ const START: Cmd = Cmd {
     result: "summary; run { id, file, pid, pid_started (the process's start, ms since 1970: with pid it names the process), from, to } (from and to as planned). start answers only once the background copy holds its place (one of the slots and the run's lock), so ok means the run has begun. Paths and output files of the run are made absolute.",
     notes: &[
         "A background copy of VibePing does the run (no window, not tied to the caller). VibePing starts run: start run <hosts> [run's options].",
-        "The run file holds the run's document (as for run, plus state (waiting | running | done | stopped | failed), started, run { id, file, pid, pid_started, from, to }, marks), rewritten whole at least every 5 seconds, so it is always readable. Run files live in the app's runs folder (or at start's --out) and go after 30 days. A link at VibePing's own runs folder refuses background runs.",
+        "The run file holds the run's document (as for run, plus state (waiting | running | done | stopped | failed), started, run { id, file, pid, pid_started, from, to }, marks, interval_changes, address_changes; window.interval_ms is the interval it pings at now), rewritten whole at least every 5 seconds, so it is always readable. Run files live in the app's runs folder (or at start's --out) and go after 30 days. A link at VibePing's own runs folder refuses background runs.",
         "While a run is going its file is replaced whole now and then: a reader that finds it missing for an instant should try once more.",
         "At most 4 runs go on at once: at the cap start is refused with error busy (state cap) and the live run ids in error.items, also when another start took the last slot first. A live run's file is refused as --out (state live_run).",
         "A background run's run file is rewritten through a temporary file in the runs folder (beside the file when --out is on another drive); the samples file and the export go through a temporary ~<hex>.tmp inside their own folder, removed on every failure (a run killed mid-write can leave one there).",
@@ -173,6 +175,25 @@ const MARK: Cmd = Cmd {
     ..Cmd::EMPTY
 };
 
+const SET: Cmd = Cmd {
+    name: "set",
+    purpose: "The window's interval picker on a background run: from the next look on, each host is pinged at the new interval; the numbers go on (the schedule starts over from then, as in the window).",
+    args: &[Arg { name: "run", ty: Type::RunId, required: true, many: false, meaning: "The run's id, as start printed it (never a file)." }],
+    options: &[Opt::value("--interval", Type::Durations(INTERVALS), Def::None, "The new interval: one of the window's intervals.")],
+    examples: &["set 20261123-140000-3fa2 --interval 5s"],
+    result: "{ id, interval_ms, outcome: \"taken\" }; the run's window.interval_ms is the interval it pings at now, interval_changes counts the changes taken. Refused with error.state: unreadable (a request the run could not read), ended, the state of a run that has already ended, gone; busy (state not_taken) when the run has not taken it within 10 seconds, or (state pending) while an earlier change waits.",
+    ..Cmd::EMPTY
+};
+
+const RERESOLVE: Cmd = Cmd {
+    name: "reresolve",
+    purpose: "The window's Re-resolve on a background run: every host written as a name is looked up again (as at the start, through this computer's DNS servers), in the background of the run; an address that changed is pinged from then on and counted in address_changes. A lookup that fails keeps the address that worked.",
+    args: &[Arg { name: "run", ty: Type::RunId, required: true, many: false, meaning: "The run's id, as start printed it (never a file)." }],
+    examples: &["reresolve 20261123-140000-3fa2"],
+    result: "{ id, outcome: \"taken\" } once the run has begun the lookups; status shows each host's address as it is now and address_changes. Refused as set is.",
+    ..Cmd::EMPTY
+};
+
 const RUNS: Cmd = Cmd {
     purpose: "The runs, newest first, each rebuilt from its run file as status rebuilds it, wherever that file lives (the runs folder, or start --out).",
     examples: &["runs --limit 5"],
@@ -185,6 +206,24 @@ const LISTS: Cmd = Cmd {
     purpose: "The saved lists, read only: name, interval, family and hosts.",
     examples: &["lists"],
     result: "lists [ { name, interval_ms, family (auto | 4 | 6), hosts [ { host, label } ] } ]",
+    ..Cmd::EMPTY
+};
+
+const LIST: Cmd = Cmd {
+    name: "list",
+    purpose: "Save or delete a saved list, as the window's Save as and Delete do: save replaces a list of the same name (case aside), as the window's Save as says it does; delete takes a list away (the window's one confirm is the caller's ask). The window's lists.json is read afresh and written whole; one that is damaged is never written over (the window keeps it aside and says so). A VibePing window that is open shows the change once it is opened again.",
+    args: &[
+        Arg { name: "what", ty: Type::Words(&["save", "delete"]), required: true, many: false, meaning: "save a list, or delete one." },
+        Arg { name: "name", ty: Type::Text("list name"), required: true, many: false, meaning: "The list's name (invisible characters left out, trimmed, at most 80 characters, as the window keeps it)." },
+        Arg { name: "host", ty: Type::Text("host"), required: false, many: true, meaning: "save: the hosts, as for run (labels come with --file)." },
+    ],
+    options: &[
+        Opt::value("--file", Type::Path, Def::None, "save: a list file as for run (hosts with their labels); with hosts named too, both."),
+        Opt::value("--interval", Type::Durations(INTERVALS), Def::None, "save: the list's interval. Default: the replaced list's, else 1s."),
+        Opt::value("--family", Type::Words(&["auto", "4", "6"]), Def::None, "save: the list's address family. Default: the replaced list's, else auto."),
+    ],
+    examples: &["list save \"Core switches\" 10.0.0.1 10.0.0.2 --interval 5s", "list save Office --file C:\\Temp\\office.txt", "list delete \"Old test\""],
+    result: "summary; list { name, interval_ms, family, hosts } (as saved; delete: the list that went); replaced (save: a list of that name was there). Refused: not_found (delete: no list of that name), full (200 saved lists and a new name), damaged (lists.json is not one VibePing reads), bad_list (hosts the window would not take), busy (state lists_busy: another command line is changing the lists).",
     ..Cmd::EMPTY
 };
 
@@ -210,6 +249,8 @@ const STATES: &[&str] = &[
     "not_text", "bad_list", "damaged", "samples_cut", "ended_early", "not_finished", "not_taken", "pending", "bad_body", "bad_name", "bad_config", "live_run", "relative_place", "cap", "running", "waiting", "done",
     "stopped", "failed", "gone", "not_run_file", "not_ours", "other_build", "needs_admin", "not_ended", "slot_broken", "lock_broken", "moved", "record_broken", "place_refused", "place_unpinned", "not_begun", "ended_at_start", "not_prepared",
     "bad_settle", "mark_late", "window_open", "no_window", "not_started", "unreadable", "ended",
+    // list save / delete.
+    "full", "lists_busy",
     // The guard's walk words (`cli_guard::WALK_STATES`): the runs folder refused.
     "network", "odd_name", "placeholder", "too_deep",
     // An own folder not on this PC (a profile kept on a server).
@@ -222,17 +263,17 @@ pub static APP: core::App = core::App {
     title: "VibePing",
     exe: "VibePing-cli.exe",
     version: crate::VERSION,
-    purpose: "A live board of the hosts you watch, with every drop and return logged. From a script: ping hosts for a while and compare them with reference hosts, in the foreground or in the background, with a change window marked. It only pings the hosts it is given: it never scans a network.",
+    purpose: "A live board of the hosts you watch, with every drop and return logged. From a script: ping hosts for a while and compare them with reference hosts, in the foreground or in the background (up to a week), with a change window marked, the interval changed and names looked up again; save and delete the window's saved lists. It only pings the hosts it is given: it never scans a network.",
     internal: INTERNAL,
     servers: "with no drive letter mapped to it",
-    commands: &[RUN, START, STATUS, STOP, MARK, RUNS, LISTS, core::HELP, core::VERSION, DETACHED],
+    commands: &[RUN, START, STATUS, STOP, MARK, SET, RERESOLVE, RUNS, LISTS, LIST, core::HELP, core::VERSION, DETACHED],
     states: STATES,
     reads_files: true,
     notes: &[
         "partial, here: a run whose pinging could not go on, or whose samples or export file could not be written; its numbers until then are kept and exact.",
         "Fields: times are local RFC 3339 with the offset; durations are milliseconds (keys ending in _ms); percentages 0..100 with at most two decimals; unknown is null, never 0. Lists that grow with the input are cut (outages per host, reference hosts per outage, marks, runs) with a _total beside them.",
-        "Pinging: one ICMP echo per host per interval (32 bytes, as Windows ping), the hosts spread evenly across the interval, at most 256 requests out at once. Three lost in a row is an outage, from the first of them to the next reply. Probes still out when the window ends, and probes across a sleep of the computer, are not counted. Names are looked up once, before the start.",
-        "It never opens a window or a dialog, never asks for administrator rights, never changes the window's settings (saved lists are only read), never checks for updates, and sends nothing but the pings to the hosts named and the name lookups for them (to this computer's DNS servers, as Windows looks names up). VibePing's own folders are named without Windows checking that they are there, so a profile kept on a server is never opened: with the settings folder there, lists and --list answer profile_off_pc, with the local data folder there start, status, stop, mark and runs do, and an output inside either is refused (own_folder).",
+        "Pinging: one ICMP echo per host per interval (32 bytes, as Windows ping), the hosts spread evenly across the interval, at most 256 requests out at once. Three lost in a row is an outage, from the first of them to the next reply. Probes still out when the window ends, and probes across a sleep of the computer, are not counted. Names are looked up once, before the start (and again on reresolve).",
+        "It never opens a window or a dialog, never asks for administrator rights, never changes the window's settings (the saved lists change only by list save and list delete), never checks for updates, and sends nothing but the pings to the hosts named and the name lookups for them (to this computer's DNS servers, as Windows looks names up). VibePing's own folders are named without Windows checking that they are there, so a profile kept on a server is never opened: with the settings folder there, lists, list and --list answer profile_off_pc, with the local data folder there start, status, stop, mark, set, reresolve and runs do, and an output inside either is refused (own_folder).",
         "Host names, labels, list names and paths are exactly as they are; status and runs clean the labels they rebuild from a file.",
         "A host that never resolved is reported with address null and a note; the run still succeeds. A host that got no probe in the window has sent 0 and is never called answered; an --interval longer than --for is refused.",
     ],
@@ -484,6 +525,13 @@ fn prepare(p: &core::Parsed, now: i64) -> Result<(), Usage> {
             panic!("a panic on purpose (VIBEPING_DEV_PANIC)");
         }
     }
+    if p.name() == "list" {
+        // list save's hosts, as run takes them (a host named like a command is fine in a list).
+        for k in 2..p.args.len() {
+            host_arg(p.arg_str(k)?.unwrap_or_default(), false, "list")?;
+        }
+        return Ok(());
+    }
     if p.name() != "run" {
         return Ok(());
     }
@@ -531,7 +579,7 @@ fn body(call: &Call, svc: &Services) -> Outcome<J> {
     // The background runs live in VibePing's own runs folder (local data): one that is not on this
     // PC is refused before anything there is opened. (The saved lists are judged where they are
     // read, `read_lists`.)
-    let runs_folder = matches!((p.name(), p.started_by()), ("run", Some(_)) | ("status" | "stop" | "mark" | "runs", _));
+    let runs_folder = matches!((p.name(), p.started_by()), ("run", Some(_)) | ("status" | "stop" | "mark" | "set" | "reresolve" | "runs", _));
     if runs_folder && let Err(f) = own_here(&svc.paths.local_data) {
         return Outcome::fail(f);
     }
@@ -543,6 +591,9 @@ fn body(call: &Call, svc: &Services) -> Outcome<J> {
         ("status", _) => status(call, svc),
         ("stop", _) => return stop(call, svc),
         ("mark", _) => return mark(call, svc),
+        ("set", _) => return set(call, svc),
+        ("reresolve", _) => return reresolve(call, svc),
+        ("list", _) => list(call, svc),
         ("runs", _) => runs(call, svc),
         _ => return Outcome { result: None, error: None },
     };
@@ -899,14 +950,15 @@ fn work_out(call: &Call, svc: &Services, shown: &str) -> Result<Prepared, Failur
     Ok(Prepared { entries: parsed.entries, refs, family, interval_ms, for_ms, samples: checked("--samples"), export: checked("--export"), outages, overwrite: call.overwrite })
 }
 
+/// The most lists.json may hold: 200 lists of at most 64 KB each, and room for the JSON around them.
+const LISTS_CAP: u64 = 16 * 1024 * 1024;
+
 /// lists.json, read only: as the window shows it (sanitized), empty when there is none. Never
 /// through `prefs::Store`, whose load tidies the folder.
 fn read_lists(call: &Call, svc: &Services) -> Result<Lists, Failure> {
     // A settings folder that is not on this PC (a profile kept on a server) is never opened.
     own_here(&svc.paths.config)?;
     let path = svc.paths.config.join("lists.json");
-    // 200 lists of at most 64 KB each, and room for the JSON around them.
-    const LISTS_CAP: u64 = 16 * 1024 * 1024;
     // VibePing's own file, still through the path rule and the capped reader.
     let bytes = match call.read_input("saved lists", path.as_os_str(), LISTS_CAP) {
         Ok(b) => b,
@@ -926,17 +978,134 @@ fn family_word(f: Family) -> &'static str {
 
 // ---------- lists ----------
 
+fn list_json(l: &SavedList) -> J {
+    let hosts: Vec<J> = hosts::parse(&l.text).entries.iter().map(|e| obj! { "host" => e.host.as_str(), "label" => (!e.label.is_empty()).then_some(e.label.as_str()) }).collect();
+    obj! { "name" => l.name.as_str(), "interval_ms" => l.interval_ms, "family" => family_word(l.family()), "hosts" => hosts }
+}
+
 fn lists(call: &Call, svc: &Services) -> Result<J, Failure> {
     let ls = read_lists(call, svc)?;
-    let all: Vec<J> = ls
-        .lists
-        .iter()
-        .map(|l| {
-            let hosts: Vec<J> = hosts::parse(&l.text).entries.iter().map(|e| obj! { "host" => e.host.as_str(), "label" => (!e.label.is_empty()).then_some(e.label.as_str()) }).collect();
-            obj! { "name" => l.name.as_str(), "interval_ms" => l.interval_ms, "family" => family_word(l.family()), "hosts" => hosts }
-        })
-        .collect();
+    let all: Vec<J> = ls.lists.iter().map(list_json).collect();
     Ok(obj! { "lists" => all })
+}
+
+/// A failure with the guard's word as its state, unless that word is an error code itself (`io`,
+/// `not_found`: the code says it; `busy` becomes the code).
+fn state_of(f: Failure, word: &'static str) -> Failure {
+    match word {
+        "io" | "not_found" => f,
+        "busy" => Failure { code: "busy", ..f },
+        w => f.with_state(w),
+    }
+}
+
+/// The lock a companion takes beside lists.json while it changes the file, so two command lines
+/// never write over each other's change. (The window's own store takes no lock across
+/// processes, between two of its windows either: its change goes onto a fresh read moments
+/// before its write, as this one's does.)
+const LISTS_LOCK: &str = "lists.json.lock";
+
+/// `list save|delete <name>`: the window's Save as and Delete (`Lists::save_as` replacing by name,
+/// `Lists::delete`: the changes the window's `save_confirm` and `ask_yes` put onto lists.json),
+/// put onto a fresh read of the file and written whole. The settings folder is held as itself
+/// (`guard::own_folder`: nothing through a link); lists.json is read once by that handle, and
+/// the bytes parsed are the bytes changed. Missing: the change goes onto no lists (the folder is
+/// made, as the window's first save makes it). Damaged, garbled or over the cap: refused, never
+/// written over (the window keeps such a file aside and says so). `last` (the window's board as
+/// last applied) is left as it is.
+fn list(call: &Call, svc: &Services) -> Result<J, Failure> {
+    let p = call.parsed();
+    let what = p.arg_str(0).map_err(Failure::from)?.unwrap_or_default();
+    let given = p.arg_str(1).map_err(Failure::from)?.unwrap_or_default();
+    let name = list_name(given);
+    if name.is_empty() {
+        return Err(late_usage("list", "A list needs a name with something visible in it.").with_value(OsStr::new(given)));
+    }
+    let save = what == "save";
+    let hosts: Vec<&str> = (2..p.args.len()).filter_map(|k| p.args[k].to_str()).collect();
+    if !save && (!hosts.is_empty() || ["--file", "--interval", "--family"].iter().any(|o| p.given(o))) {
+        return Err(late_usage("list", "list delete takes only the list's name."));
+    }
+    // save: the list worked out (and refused as the window would) before anything is opened.
+    let wanted = if save {
+        if hosts.is_empty() && !p.given("--file") {
+            return Err(late_usage("list", "list save needs the hosts, --file or both."));
+        }
+        let mut text = hosts.join("\n");
+        if let Some(v) = p.text("--file") {
+            let bytes = call.read_input("--file", v, LIST_FILE_CAP)?;
+            let file = crate::controller::decode(&bytes).map_err(|e| Failure::refused("That list file is not text VibePing can read.", "not_text").with_path(Path::new(v)).with_detail(e))?;
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&file);
+        }
+        let parsed = hosts::parse(&text);
+        if !parsed.errors.is_empty() {
+            return Err(Failure::refused("The hosts cannot be saved, as the window would not take them either.", "bad_list").with_detail(parsed.note()));
+        }
+        if parsed.entries.is_empty() {
+            return Err(Failure::refused("The hosts cannot be saved: there is no host in them.", "bad_list"));
+        }
+        if parsed.entries.len() > hosts::MAX_HOSTS {
+            return Err(late_usage("list", "A list takes at most 100 hosts.").with_detail(format!("{} hosts", parsed.entries.len())));
+        }
+        let family = match p.word("--family").filter(|_| p.given("--family")) {
+            Some("4") => Some(Family::V4),
+            Some("6") => Some(Family::V6),
+            Some(_) => Some(Family::Auto),
+            None => None,
+        };
+        let interval = p.duration("--interval").filter(|_| p.given("--interval")).map(|d| d.as_millis() as u32);
+        Some((text, family, interval))
+    } else {
+        None
+    };
+    // The settings folder: not on this PC is never opened; held as itself, made when missing.
+    own_here(&svc.paths.config)?;
+    let folder = guard::own_folder(&svc.paths.config, &[], true).map_err(|r| match r {
+        guard::WalkRefusal::Missing { .. } => Failure::new("not_found", "VibePing's settings folder is not there and could not be made, so nothing was changed.").with_path(&svc.paths.config),
+        r => Failure::refused("VibePing's settings folder could not be walked to as itself, so nothing was changed.", r.word()).with_path(&svc.paths.config),
+    })?;
+    let _lock = folder.lock(LISTS_LOCK).map_err(|e| match e {
+        guard::AtError::Busy => Failure::new("busy", "Another command line is changing the saved lists right now, so nothing was changed.").with_state("lists_busy"),
+        e => state_of(Failure::new("io", "The saved lists could not be locked for the change, so nothing was changed."), e.word()),
+    })?;
+    let path = svc.paths.config.join("lists.json");
+    let damaged = || Failure::refused("The saved lists' file is damaged, so nothing was changed (the window keeps it aside and says so).", "damaged").with_path(&path);
+    let mut ls = match folder.read_capped("lists.json", LISTS_CAP) {
+        Ok(bytes) => serde_json::from_slice::<Lists>(&bytes).map(Lists::sanitized).map_err(|_| damaged())?,
+        Err(guard::ReadRefusal::Missing) => Lists::default(),
+        Err(guard::ReadRefusal::TooBig) => return Err(damaged()),
+        Err(e) => return Err(state_of(Failure::new("io", "The saved lists' file could not be read, so nothing was changed."), e.word()).with_path(&path)),
+    };
+    let (shown, replaced, summary) = match wanted {
+        Some((text, family, interval)) => {
+            let old = ls.find(&name).cloned();
+            let family = family.map(|f| f.key().to_string()).or(old.as_ref().map(|o| o.family.clone())).unwrap_or_else(|| "auto".into());
+            let interval_ms = interval.or(old.as_ref().map(|o| o.interval_ms)).unwrap_or(DEFAULT_INTERVAL_MS);
+            if !ls.save_as(SavedList { name: name.clone(), text, family, interval_ms }) {
+                return Err(Failure::refused("There are 200 saved lists, so a list of a new name cannot be saved (delete one first).", "full").with_value(OsStr::new(&name)));
+            }
+            let saved = ls.find(&name).cloned().ok_or_else(|| Failure::new("internal", INTERNAL))?;
+            let n = hosts::parse(&saved.text).entries.len();
+            let summary = format!("{} the list {} with {n} host{}.", if old.is_some() { "Replaced" } else { "Saved" }, clean(&saved.name), if n == 1 { "" } else { "s" });
+            (saved, Some(old.is_some()), summary)
+        }
+        None => {
+            let gone = ls.find(&name).cloned().ok_or_else(|| Failure::new("not_found", "There is no saved list of that name.").with_value(OsStr::new(given)))?;
+            ls.delete(&name);
+            let summary = format!("Deleted the list {}.", clean(&gone.name));
+            (gone, None, summary)
+        }
+    };
+    let body = serde_json::to_vec_pretty(&ls).map_err(|_| Failure::new("internal", INTERNAL))?;
+    folder.write("lists.json", &body, true).map_err(|e| state_of(Failure::new("io", "The saved lists could not be written, so nothing was changed."), e.word()).with_path(&path))?;
+    let mut result = J::result(summary, vec![("list", list_json(&shown))]);
+    if let Some(r) = replaced {
+        result.set("replaced", r);
+    }
+    Ok(result)
 }
 
 // ---------- the report: what a run says, built live or rebuilt from a file ----------
@@ -956,6 +1125,10 @@ struct Report {
     change_window: Option<CwRep>,
     marks: Vec<MarkRep>,
     marks_total: u64,
+    /// A background run: interval changes it took (`set`), and addresses that changed when its
+    /// names were looked up again (`reresolve`).
+    interval_changes: u64,
+    address_changes: u64,
     slept_ms: u64,
     /// Nothing more could be pinged (the run failed after it began).
     fatal: bool,
@@ -1192,6 +1365,8 @@ impl Report {
         if self.state.is_some() {
             v.set("marks", self.marks.iter().map(|m| obj! { "mark" => if m.start { "start" } else { "end" }, "asked" => m.asked.as_str(), "outcome" => m.outcome }).collect::<Vec<J>>());
             v.set("marks_total", self.marks_total);
+            v.set("interval_changes", self.interval_changes);
+            v.set("address_changes", self.address_changes);
         }
         v.set("slept_ms", self.slept_ms);
         v
@@ -1305,6 +1480,11 @@ impl Report {
                 Some(t) => s.push_str(&format!(" The change window from {} to {}: {o}.", time_of(&cw.from), time_of(t))),
                 None => s.push_str(&format!(" The change window, open since {}: {o} so far.", time_of(&cw.from))),
             }
+        }
+        match self.address_changes {
+            0 => {}
+            1 => s.push_str(" One address changed when the names were looked up again."),
+            n => s.push_str(&format!(" {n} addresses changed when the names were looked up again.")),
         }
         if self.slept_ms > 0 {
             s.push_str(&format!(" This computer slept for {}; probes across it are not counted.", crate::clock::duration(self.slept_ms)));
@@ -1548,7 +1728,8 @@ impl Report {
             .collect::<Option<Vec<MarkRep>>>()?;
         let marks_total = opt_u(r, "marks_total")?.max(marks.len() as u64);
         let slept_ms = opt_u(r, "slept_ms")?;
-        Some(Report { state: Some(state), started, run: Some(run), window, hosts, change_window, marks, marks_total, slept_ms, fatal: state == RunState::Failed && started })
+        let (interval_changes, address_changes) = (opt_u(r, "interval_changes")?, opt_u(r, "address_changes")?);
+        Some(Report { state: Some(state), started, run: Some(run), window, hosts, change_window, marks, marks_total, interval_changes, address_changes, slept_ms, fatal: state == RunState::Failed && started })
     }
 }
 
@@ -1864,6 +2045,9 @@ struct Cw {
     ended: bool,
 }
 
+/// A `reresolve` lookup's answer: its round, the host, the answer.
+type LookedUp = (u64, usize, Result<Target, Unresolved>);
+
 /// One run of the board, headless.
 struct Run<'a> {
     p: &'a Prepared,
@@ -1882,6 +2066,12 @@ struct Run<'a> {
     cw: Option<Cw>,
     marks: Vec<MarkRep>,
     marks_total: u64,
+    interval_changes: u64,
+    address_changes: u64,
+    /// `reresolve`: the newest round of lookups, and the answers that came in (round, host,
+    /// answer) for the run's thread to apply; an older round's answers are moot.
+    lookup_round: u64,
+    looked_up: Arc<Mutex<Vec<LookedUp>>>,
     timing: Timing,
     /// How long it pings once started (`--for`, plus the baseline left before `--from`).
     run_ms: u64,
@@ -1990,6 +2180,10 @@ fn ping_run_with<'a>(p: &'a Prepared, timing: Timing, svc: &'a Services, live: O
         cw: None,
         marks: Vec::new(),
         marks_total: 0,
+        interval_changes: 0,
+        address_changes: 0,
+        lookup_round: 0,
+        looked_up: Arc::default(),
         timing,
         run_ms: (timing.end(p.for_ms) - timing.at).max(0) as u64,
         started: None,
@@ -2038,6 +2232,7 @@ fn ping_run_with<'a>(p: &'a Prepared, timing: Timing, svc: &'a Services, live: O
             return run.end(RunState::Stopped, None);
         }
         run.take_marks();
+        run.take_settings(None);
         run.save_due(RunState::Waiting);
         svc.pause(((timing.at - wall) as u64).min(POLL_MS), None);
     }
@@ -2094,6 +2289,7 @@ fn ping_run_with<'a>(p: &'a Prepared, timing: Timing, svc: &'a Services, live: O
             break RunState::Stopped;
         }
         run.take_marks();
+        run.take_settings(Some(&engine));
         run.save_due(RunState::Running);
     };
     engine.stop();
@@ -2128,6 +2324,7 @@ impl Run<'_> {
         for note in &notes {
             match &note.kind {
                 NoteKind::Slept(ms) => self.slept_ms += ms,
+                NoteKind::AddressChanged { .. } => self.address_changes += 1,
                 NoteKind::Fatal(e) => self.fatal = Some(e.clone()),
                 NoteKind::MarkStart => self.cw = Some(Cw { from_wall: note.wall_ms, to_wall: None, before: vec![None; n], after: vec![None; n], outages: 0, outage_ms: 0, ended: false }),
                 NoteKind::MarkEnd { outages, total_ms, .. } => {
@@ -2198,6 +2395,107 @@ impl Run<'_> {
             }
             self.drain();
         }
+    }
+
+    /// The interval changes and re-resolves asked of a background run (`set`, `reresolve`), and
+    /// the answers of lookups under way. An interval is the window's interval picker
+    /// (`Board::set_interval`: the schedule starts over from now, the numbers go on; the engine is
+    /// woken so it begins now); the request's body is only ever one of the six intervals, anything
+    /// else is answered `unreadable` and changes nothing. A re-resolve is the window's Re-resolve
+    /// (`lookup_again`).
+    fn take_settings(&mut self, engine: Option<&Engine>) {
+        let Some(l) = self.live else { return };
+        if let Some(req) = cli_runs::take(&l.cfg, &l.id, "interval") {
+            let body = req.body.unwrap_or_default();
+            let ms = body.parse::<u32>().ok().filter(|m| body.bytes().all(|b| b.is_ascii_digit()) && INTERVALS_MS.contains(m));
+            let outcome = match ms {
+                Some(ms) => {
+                    let (now, wall) = (self.svc.clock.now_ms(), self.svc.clock.wall_ms());
+                    let mut b = lock(&self.board);
+                    if b.interval_ms != ms {
+                        b.set_interval(ms, now, wall);
+                        self.interval_changes += 1;
+                    }
+                    "taken"
+                }
+                None => "unreadable",
+            };
+            if let Some(e) = engine {
+                e.wake();
+            }
+            cli_runs::answer(&l.cfg, &l.id, "interval", outcome);
+            self.drain();
+        }
+        if cli_runs::take(&l.cfg, &l.id, "reresolve").is_some() {
+            self.lookup_again();
+            cli_runs::answer(&l.cfg, &l.id, "reresolve", "taken");
+        }
+        self.apply_lookups();
+    }
+
+    /// The window's Re-resolve (`resolve_names(rerun: true)`): every host written as a name looked
+    /// up again through the same resolver as at the start, off the run's thread (up to 8 threads,
+    /// as the window; inline in the tests), the answers kept for `apply_lookups`. Only the run's
+    /// own names are asked: nothing the request carries is looked up.
+    fn lookup_again(&mut self) {
+        self.lookup_round += 1;
+        let round = self.lookup_round;
+        let (family, jobs) = {
+            let mut b = lock(&self.board);
+            let family = b.family;
+            let mut jobs = Vec::new();
+            for (i, h) in b.hosts.iter_mut().enumerate() {
+                if h.entry.literal.is_none() {
+                    h.resolving = true;
+                    h.version += 1;
+                    jobs.push((i, h.entry.clone()));
+                }
+            }
+            (family, jobs)
+        };
+        if self.svc.manual.is_some() {
+            for (i, e) in jobs {
+                let a = hosts::resolve(&*self.svc.resolve, &e, family);
+                lock(&self.looked_up).push((round, i, a));
+            }
+            return;
+        }
+        let n = jobs.len().min(8);
+        let queue = Arc::new(Mutex::new(jobs));
+        for _ in 0..n {
+            let (q, r, out) = (queue.clone(), self.svc.resolve.clone(), self.looked_up.clone());
+            let _ = std::thread::Builder::new().name("lookup".into()).stack_size(256 * 1024).spawn(move || {
+                loop {
+                    let job = lock(&q).pop();
+                    let Some((i, e)) = job else { break };
+                    let a = hosts::resolve(&*r, &e, family);
+                    lock(&out).push((round, i, a));
+                }
+            });
+        }
+    }
+
+    /// The lookups' answers that came in, applied as the window applies them
+    /// (`Board::resolved(.., rerun: true, ..)`: a changed address is pinged from now on and logged,
+    /// a failed lookup keeps the address that worked), only the newest round's. The addresses the
+    /// report and the samples file show follow.
+    fn apply_lookups(&mut self) {
+        let got = std::mem::take(&mut *lock(&self.looked_up));
+        if got.is_empty() {
+            return;
+        }
+        let (now, wall) = (self.svc.clock.now_ms(), self.svc.clock.wall_ms());
+        {
+            let mut b = lock(&self.board);
+            for (round, i, a) in got {
+                if round == self.lookup_round {
+                    b.resolved(i, a, true, now, wall);
+                }
+            }
+            self.addr = b.hosts.iter().map(|h| h.target.map(|t| t.to_string())).collect();
+            self.note = b.hosts.iter().map(|h| h.unresolved.as_ref().map(Unresolved::words)).collect();
+        }
+        self.drain();
     }
 
     fn sample_row(&self, pr: &Probe) -> Vec<String> {
@@ -2362,11 +2660,14 @@ impl Run<'_> {
             state,
             started: self.started.is_some(),
             run,
-            window: Some(Window { from: self.svc.iso(from), to: self.svc.iso(to), interval_ms: self.p.interval_ms }),
+            // The interval it pings at now (`set` may have changed it).
+            window: Some(Window { from: self.svc.iso(from), to: self.svc.iso(to), interval_ms: b.interval_ms }),
             hosts,
             change_window,
             marks: self.marks.clone(),
             marks_total: self.marks_total,
+            interval_changes: self.interval_changes,
+            address_changes: self.address_changes,
             slept_ms: self.slept_ms,
             fatal: self.fatal.is_some() && self.started.is_some(),
         }
@@ -2402,6 +2703,8 @@ fn start_run(call: &Call, svc: &Services) -> Result<J, Failure> {
             change_window: None,
             marks: Vec::new(),
             marks_total: 0,
+            interval_changes: 0,
+            address_changes: 0,
             slept_ms: 0,
             fatal: false,
         };
@@ -2562,6 +2865,39 @@ fn mark(call: &Call, svc: &Services) -> Outcome<J> {
             error: Some(Failure::new("busy", "The run has not taken the mark within 10 seconds; a mark taken over 30 seconds after it was asked is refused.").with_state("not_taken")),
         },
     }
+}
+
+/// A request a background run answers with one word (`set`'s interval, `reresolve`), asked as
+/// `mark` asks (`cli_runs::ask`, exclusive: one of a kind waits at a time): `taken` is ok, with
+/// `result`; any other answer is a refusal with its state.
+fn ask_run(call: &Call, svc: &Services, word: &str, body: &str, mut result: J, not_taken: &str) -> Outcome<J> {
+    let id = run_id(call);
+    let said = |w: &str| core::declared_state(&APP, w);
+    match cli_runs::ask(&svc.runs_config(), &RunHost { svc, call }, &id, word, body, true) {
+        Err(f) => Outcome::fail(f),
+        Ok(cli_runs::Asked::Answer(o)) if o == "taken" => {
+            result.set("outcome", "taken");
+            Outcome::ok(result)
+        }
+        Ok(cli_runs::Asked::Answer(o)) => Outcome::fail(Failure { state: said(&o), ..Failure::new("refused", "The run did not take the request.") }),
+        Ok(cli_runs::Asked::Ended(s)) => Outcome::fail(Failure { state: said(s.word()), ..Failure::new("refused", "That run has already ended.") }),
+        Ok(cli_runs::Asked::NoAnswer { .. }) => Outcome { result: Some(result), error: Some(Failure::new("busy", not_taken.to_string()).with_state("not_taken")) },
+    }
+}
+
+/// `set <id> --interval <i>`: the window's interval picker on a background run.
+fn set(call: &Call, svc: &Services) -> Outcome<J> {
+    let Some(ms) = call.parsed().duration("--interval").filter(|_| call.parsed().given("--interval")).map(|d| d.as_millis() as u32) else {
+        return Outcome::fail(late_usage("set", "set needs --interval (the only setting a run changes)."));
+    };
+    let result = obj! { "id" => run_id(call), "interval_ms" => ms };
+    ask_run(call, svc, "interval", &ms.to_string(), result, "The run has not taken the new interval within 10 seconds.")
+}
+
+/// `reresolve <id>`: the window's Re-resolve on a background run.
+fn reresolve(call: &Call, svc: &Services) -> Outcome<J> {
+    let result = obj! { "id" => run_id(call) };
+    ask_run(call, svc, "reresolve", "", result, "The run has not begun the lookups within 10 seconds.")
 }
 
 fn runs(call: &Call, svc: &Services) -> Result<J, Failure> {
