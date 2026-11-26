@@ -1400,7 +1400,7 @@ impl Report {
             return "The run failed.".into();
         }
         if self.fatal {
-            return "Nothing more could be pinged.".into();
+            return "The run failed: nothing more could be pinged.".into();
         }
         if !self.started {
             let at = self.window.as_ref().map(|w| time_of(&w.from).to_string()).unwrap_or_default();
@@ -1418,7 +1418,12 @@ impl Report {
         let no_ping = if live { ": no ping answered or sent yet" } else { " got no ping in the window" };
         let targets: Vec<&HostRep> = self.hosts.iter().filter(|h| !h.reference).collect();
         let refs: Vec<&HostRep> = self.hosts.iter().filter(|h| h.reference).collect();
-        let mut s = String::new();
+        // A run that was stopped or failed says so first (the family rule), its numbers after.
+        let mut s = match self.state {
+            Some(RunState::Stopped) => "The run was stopped before its end. ".to_string(),
+            Some(RunState::Failed) => "The run failed. ".to_string(),
+            _ => String::new(),
+        };
         if let [t] = targets[..] {
             s.push_str(&one_host(t, live));
         } else {
@@ -2725,7 +2730,14 @@ fn start_run(call: &Call, svc: &Services) -> Result<J, Failure> {
         run.set("lossy", true);
     }
     let n = p.entries.len();
-    Ok(J::result(format!("A background run pings {n} host{} from {} to {}.", if n == 1 { "" } else { "s" }, time_of(&from), time_of(&to)), vec![("run", run)]))
+    // A run that crosses midnight (up to a week) names the dates too.
+    let (a, b) = if from.get(..10) == to.get(..10) { (time_of(&from).to_string(), time_of(&to).to_string()) } else { (day_time(&from), day_time(&to)) };
+    Ok(J::result(format!("A background run pings {n} host{} from {a} to {b}.", if n == 1 { "" } else { "s" }), vec![("run", run)]))
+}
+
+/// "2026-10-22 12:00:00" of an RFC 3339 time this app wrote.
+fn day_time(iso: &str) -> String {
+    format!("{} {}", iso.get(..10).unwrap_or_default(), time_of(iso))
 }
 
 /// The background copy: `_detached <id> <file> run <run's line> --at <ms> [--mark <ms>]`. Its
