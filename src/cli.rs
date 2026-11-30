@@ -141,7 +141,7 @@ const START: Cmd = Cmd {
     result: "summary; run { id, file, pid, pid_started (the process's start, ms since 1970: with pid it names the process), from, to } (from and to as planned). start answers only once the background copy holds its place (one of the slots and the run's lock), so ok means the run has begun. Paths and output files of the run are made absolute.",
     notes: &[
         "A background copy of VibePing does the run (no window, not tied to the caller). VibePing starts run: start run <hosts> [run's options].",
-        "The run file holds the run's document (as for run, plus state (waiting | running | done | stopped | failed), started, run { id, file, pid, pid_started, from, to }, marks, interval_changes, address_changes; window.interval_ms is the interval it pings at now), rewritten whole at least every 5 seconds, so it is always readable. Run files live in the app's runs folder (or at start's --out) and go after 30 days. A link at VibePing's own runs folder refuses background runs.",
+        "The run file holds the run's document (as for run, plus state (waiting | running | done | stopped | failed), started, run { id, file, pid, pid_started, from, to }, marks, interval_changes, address_changes; window.interval_ms is the interval it pings at now), rewritten whole at least every 5 seconds, so a reader never meets half a document (a save another program holds up for more than a moment is skipped, and the next one catches up). Run files live in the app's runs folder (or at start's --out) and go after 30 days. A link at VibePing's own runs folder refuses background runs.",
         "While a run is going its file is replaced whole now and then: a reader that finds it missing for an instant should try once more.",
         "At most 4 runs go on at once: at the cap start is refused with error busy (state cap) and the live run ids in error.items, also when another start took the last slot first. A live run's file is refused as --out (state live_run).",
         "A background run's run file is rewritten through a temporary file in the runs folder (beside the file when --out is on another drive); the samples file and the export go through a temporary ~<hex>.tmp inside their own folder, removed on every failure (a run killed mid-write can leave one there).",
@@ -448,8 +448,9 @@ fn failed_run_document(run: J, place: Option<String>) -> String {
 }
 
 /// Core's panic hook, last (`App.on_panic`): a background run's file marked failed
-/// (`cli_runs::panic_mark`: after a save already under way, at most a couple of seconds, and no
-/// save after it), so status never shows it running for ever. It never waits for the run's lock.
+/// (`cli_runs::panic_mark`: at most a second for a save already under way, then two small writes
+/// with a quarter second of retries each, about a second and a half in all, and no save after
+/// it), so status never shows it running for ever. It never waits for the run's lock.
 fn mark_failed(at: Option<&str>) {
     if let Some(run) = LIVE_RUN.get() {
         cli_runs::panic_mark(failed_run_document(run.clone(), at.map(str::to_string)).as_bytes());
@@ -2819,6 +2820,12 @@ fn status(call: &Call, svc: &Services) -> Result<J, Failure> {
     }
     let error = rebuilt_error(&rf.doc).ok_or_else(|| Failure::refused("That is not a VibePing run file.", "not_run_file").with_path(&path))?;
     let mut result = report.json();
+    // Ended, but its last save did not land: the machinery reads it as ended in the state its
+    // final record names, and the summary says where the numbers come from.
+    if rf.ended.is_some() {
+        let said = result.get("summary").and_then(J::as_str).unwrap_or_default().to_string();
+        result.set("summary", last_save_lost(&said));
+    }
     // The run's own failure is part of what it says; status itself did its job.
     if let Some(e) = error {
         result.set("error", e);
@@ -2912,6 +2919,12 @@ fn reresolve(call: &Call, svc: &Services) -> Outcome<J> {
     ask_run(call, svc, "reresolve", "", result, "The run has not begun the lookups within 10 seconds.")
 }
 
+/// A run's summary when its last save did not land (`cli_runs::RunFile::ended`): what it says,
+/// then where its numbers come from.
+fn last_save_lost(summary: &str) -> String {
+    format!("{summary} Its last save did not land, so the numbers are from the save before it.")
+}
+
 fn runs(call: &Call, svc: &Services) -> Result<J, Failure> {
     let cfg = svc.runs_config();
     let limit = call.parsed().number("--limit").unwrap_or(20) as usize;
@@ -2925,7 +2938,8 @@ fn runs(call: &Call, svc: &Services) -> Result<J, Failure> {
         going += (run.going && !run.stale(held)) as usize;
         let refs = r.hosts.iter().filter(|h| h.reference).count();
         let (from, to) = r.window.as_ref().map_or((None, None), |w| (Some(w.from.clone()), Some(w.to.clone())));
-        Some(obj! { "id" => id, "file" => shown(file, svc).to_string_lossy().into_owned(), "state" => state.word(), "stale" => run.stale(held), "from" => from, "to" => to, "hosts" => r.hosts.len() - refs, "references" => refs, "summary" => r.summary() })
+        let summary = if run.ended.is_some() { last_save_lost(&r.summary()) } else { r.summary() };
+        Some(obj! { "id" => id, "file" => shown(file, svc).to_string_lossy().into_owned(), "state" => state.word(), "stale" => run.stale(held), "from" => from, "to" => to, "hosts" => r.hosts.len() - refs, "references" => refs, "summary" => summary })
     })?;
     let (rows, total, skipped, more) = (listing.rows, listing.total, listing.skipped, listing.more);
     let summary = match (total, rows.len()) {
