@@ -7,12 +7,13 @@
 ; Interactive: folder (inside the user's own profile only), install, finish (with "Run VibePing").
 ; /S /RUN    silent (an updater), then VibePing starts again.
 ; The new exes are unpacked next to the old ones first and swapped in only once they are
-; complete, so a failed or interrupted install leaves the old version working; with /RUN it is
-; started again even then, so an update never leaves the user without the app. Either exe may be
-; running (the command line as a background run, for up to a day), so each old copy steps aside
-; (renamed, never overwritten). Both exes or neither: any failure puts back what was there, and
-; only then is the installed version said to be unchanged. The uninstaller removes nothing until
-; both exes (and old copies of them) are free.
+; complete. Either exe may be running (the command line as a background run, for up to a day), so
+; each old copy steps aside (renamed, never overwritten). Both exes or neither: any failure puts
+; back what was there, and only when every put-back step worked is the installed version said to
+; be unchanged; otherwise the install says it is incomplete. An install killed between two
+; renames, or an undo that could not finish, can leave a new exe beside an old one, or one of them
+; missing: installing again puts that right. With /RUN whichever VibePing is then in place is
+; started again. The uninstaller removes nothing until both exes (and old copies of them) are free.
 
 Unicode true
 SetCompressor /SOLID lzma
@@ -172,20 +173,25 @@ Function AsideName
   ${EndIf}
 FunctionEnd
 
-; Puts back what this install moved: each new exe out of its name, each old one back in it (on a
-; first install there is none, so the folder is left without the exes). Each step is checked:
-; $Broken is 1 afterwards when one did not work.
+; Puts back what this install moved, in reverse: each new exe already in its name moves back to
+; its .new name (Fail then deletes the .new files), each old one back in its name (on a first
+; install there is none, so the folder is left without the exes), each step as patiently as the
+; swap's own (RenameRetry: an antivirus scan holding the fresh file for a moment must not leave a
+; new VibePing.exe beside an old VibePing-cli.exe). Each step is checked: $Broken is 1 afterwards
+; when one did not work.
 Function PutBack
   StrCpy $Broken 0
   ${If} $ExePlaced == 1
-    ClearErrors
-    Delete "$INSTDIR\${NAME}.exe"
+    StrCpy $0 "$INSTDIR\${NAME}.exe"
+    StrCpy $1 "$INSTDIR\${NAME}.exe.new"
+    Call RenameRetry
     IfErrors 0 +2
       StrCpy $Broken 1
   ${EndIf}
   ${If} $CliPlaced == 1
-    ClearErrors
-    Delete "$INSTDIR\${CLI_NAME}"
+    StrCpy $0 "$INSTDIR\${CLI_NAME}"
+    StrCpy $1 "$INSTDIR\${CLI_NAME}.new"
+    Call RenameRetry
     IfErrors 0 +2
       StrCpy $Broken 1
   ${EndIf}
@@ -345,13 +351,15 @@ Var ErrNo
 Var Kept
 
 ; Takes hold of ${file}: opened for delete access with no sharing, so from now on nothing can open
-; or start it. That open succeeds even while the exe runs (measured); it fails with a sharing
+; or start it. The name itself is opened, never what a link there points at
+; (FILE_FLAG_OPEN_REPARSE_POINT, 0x00200000), so the delete mark can only land on a file in
+; $INSTDIR. That open succeeds even while the exe runs (measured); it fails with a sharing
 ; violation (32) when something holds the file open, which is "running" for ${busy}; any other
 ; failure is kept as what it is ($ErrNo). Not there: ${handle} stays 0.
 !macro Hold handle file busy
   StrCpy ${handle} 0
   ${If} ${FileExists} "${file}"
-    System::Call 'kernel32::CreateFileW(w "${file}", i 0x10000, i 0, p 0, i 3, i 0, p 0) p .r0 ?e'
+    System::Call 'kernel32::CreateFileW(w "${file}", i 0x10000, i 0, p 0, i 3, i 0x00200000, p 0) p .r0 ?e'
     Pop $1
     ${If} $0 = -1
       ${If} $1 = 32
