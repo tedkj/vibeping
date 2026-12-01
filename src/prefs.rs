@@ -160,8 +160,8 @@ pub const CROSS_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// as VibeDNS's window does. `Some(Some(lock))`: held until it drops; `None`: not taken within the
 /// wait (another holds it, or is just letting go of it: the guard answers `Busy` for both, and
 /// every answer but the ones below is tried again within the wait) or the store was stopped;
-/// `Some(None)`: it can never be taken (the folder is not one the guard holds, such as a profile on
-/// a server or the very first save, or a link, a folder or a file with another name sits at the
+/// `Some(None)`: it can never be taken (the folder is not one the guard holds or can make, such as
+/// a profile on a server, or a link, a folder or a file with another name sits at the
 /// lock's name): the write goes on unlocked, as before, since the command line refuses to change
 /// the file then. Polled 20 ms apart for the first second, then 100 ms.
 fn cross_lock(path: &Path, stopped: &AtomicBool) -> Option<Option<crate::cli_guard::Lock>> {
@@ -174,8 +174,10 @@ fn cross_lock(path: &Path, stopped: &AtomicBool) -> Option<Option<crate::cli_gua
     if stopped.load(Ordering::SeqCst) {
         return None;
     }
-    // The folder is held once for the whole wait (made never: the write makes it, as before).
-    let Ok(folder) = guard::own_folder(dir, &[], false) else { return Some(None) };
+    // The folder is held once for the whole wait, made when missing, so the very first save of a
+    // fresh profile takes the lock too (unlocked, a first change and a command line's change at
+    // the same instant lost one); a folder that cannot be made writes unlocked, and fails, as before.
+    let Ok(folder) = guard::own_folder(dir, &[], true) else { return Some(None) };
     loop {
         // Stopped (the exit gave up): no lock is taken any more.
         if stopped.load(Ordering::SeqCst) {
@@ -326,8 +328,8 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
     /// write the result, and only then forget the changes. While the file cannot be read nothing
     /// is written and the changes wait for the next write (one still waiting at exit is lost:
     /// never this window's defaults over a file it could not read). A garbled file is kept aside
-    /// first (never written over), and a garbled or missing one is replaced by this window's
-    /// own prefs with the changes.
+    /// right before its replacement is written (never written over), and a garbled or missing one
+    /// is replaced by this window's own prefs with the changes.
     pub fn flush(&self) {
         let _w = lock(&self.write);
         // Stopped while this waited for the write: nothing more lands.
@@ -350,18 +352,14 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         if self.stopped() {
             return;
         }
-        let base = match std::fs::read(&self.path) {
+        // Garbled: this window's own prefs, and the file kept aside only as they are written (below).
+        let (base, garbled) = match std::fs::read(&self.path) {
             Ok(b) => match serde_json::from_slice::<T>(&b) {
-                Ok(v) => Some(v),
-                // Garbled: kept aside (replacing an older copy), never written over.
-                Err(_) if std::fs::rename(&self.path, broken_path(&self.path)).is_ok() => {
-                    self.aside.store(true, Ordering::SeqCst);
-                    Some(lock(&self.own).clone())
-                }
-                Err(_) => None,
+                Ok(v) => (Some(v), false),
+                Err(_) => (Some(lock(&self.own).clone()), true),
             },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(lock(&self.own).clone()),
-            Err(_) => None,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Some(lock(&self.own).clone()), false),
+            Err(_) => (None, false),
         };
         let Some(mut v) = base else { return };
         let todo: Vec<Change<T>> = lock(&self.changes)[..n].to_vec();
@@ -371,6 +369,15 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         // Stopped while the changes went onto the file: nothing lands.
         if self.stopped() {
             return;
+        }
+        // A garbled file is kept aside (replacing an older copy) only now, once, as its
+        // replacement is written under the lock, as VibeDNS's store does: never written over, a
+        // stop before this leaves it in place, and while it cannot be moved nothing is written.
+        if garbled {
+            if std::fs::rename(&self.path, broken_path(&self.path)).is_err() {
+                return;
+            }
+            self.aside.store(true, Ordering::SeqCst);
         }
         let ok = serde_json::to_vec_pretty(&v).map(|b| write_atomic(&self.path, &b).is_ok()).unwrap_or(false);
         if ok {
