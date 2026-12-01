@@ -92,6 +92,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let ran = ui.run();
     app.finish(); // the run stops; the last changes are written, within a bound (a stuck share loses them)
+    app.stop_prefs(); // then nothing more is written, the writers' retry included
     ran
 }
 

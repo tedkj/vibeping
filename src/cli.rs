@@ -223,7 +223,7 @@ const LIST: Cmd = Cmd {
         Opt::value("--family", Type::Words(&["auto", "4", "6"]), Def::None, "save: the list's address family. Default: the replaced list's, else auto."),
     ],
     examples: &["list save \"Core switches\" 10.0.0.1 10.0.0.2 --interval 5s", "list save Office --file C:\\Temp\\office.txt", "list delete \"Old test\""],
-    result: "summary; list { name, interval_ms, family, hosts } (as saved; delete: the list that went); replaced (save: a list of that name was there). Refused: not_found (delete: no list of that name), full (200 saved lists and a new name), damaged (lists.json is not one VibePing reads), bad_list (hosts the window would not take), busy (state lists_busy: another command line is changing the lists).",
+    result: "summary; list { name, interval_ms, family, hosts } (as saved; delete: the list that went); replaced (save: a list of that name was there). Refused: not_found (delete: no list of that name), full (200 saved lists and a new name), damaged (lists.json is not one VibePing reads), bad_list (hosts the window would not take), busy (state lists_busy: the window or another command line is saving the lists).",
     ..Cmd::EMPTY
 };
 
@@ -887,9 +887,9 @@ fn state_of(f: Failure, word: &'static str) -> Failure {
 }
 
 /// The lock a companion takes beside lists.json while it changes the file, so two command lines
-/// never write over each other's change. (The window's own store takes no lock across
-/// processes, between two of its windows either: its change goes onto a fresh read moments
-/// before its write, as this one's does.)
+/// never write over each other's change. The window's store takes the same lock for each write
+/// (`prefs::cross_lock`, waiting up to 2 s), so a window's save and a command line's change are
+/// never written at once.
 const LISTS_LOCK: &str = "lists.json.lock";
 
 /// `list save|delete <name>`: the window's Save as and Delete (`Lists::save_as` replacing by name,
@@ -954,8 +954,9 @@ fn list(call: &Call, svc: &Services) -> Result<J, Failure> {
         guard::WalkRefusal::Missing { .. } => Failure::new("not_found", "VibePing's settings folder is not there and could not be made, so nothing was changed.").with_path(&svc.paths.config),
         r => Failure::refused("VibePing's settings folder could not be walked to as itself, so nothing was changed.", r.word()).with_path(&svc.paths.config),
     })?;
-    let _lock = folder.lock(LISTS_LOCK).map_err(|e| match e {
-        guard::AtError::Busy => Failure::new("busy", "Another command line is changing the saved lists right now, so nothing was changed.").with_state("lists_busy"),
+    // Held by the window or another command line, or just being let go by one: busy.
+    let _lock = folder.lock_or_busy(LISTS_LOCK).map_err(|e| match e {
+        guard::AtError::Busy => Failure::new("busy", "The window or another command line is saving the saved lists right now, so nothing was changed.").with_state("lists_busy"),
         e => state_of(Failure::new("io", "The saved lists could not be locked for the change, so nothing was changed."), e.word()),
     })?;
     let path = svc.paths.config.join("lists.json");

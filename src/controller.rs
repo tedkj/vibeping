@@ -137,8 +137,30 @@ where
 {
     let (tx, rx) = channel::<()>();
     std::thread::spawn(move || {
-        while rx.recv().is_ok() {
+        loop {
+            // Changes left waiting by the command line's lock are tried again once a second by
+            // themselves (no other change needed); otherwise the thread sleeps until a nudge.
+            let nudged = if store.waiting_for_lock() {
+                match rx.recv_timeout(Duration::from_secs(1)) {
+                    Ok(()) => true,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => false,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            } else if rx.recv().is_ok() {
+                true
+            } else {
+                break;
+            };
             store.flush();
+            if nudged {
+                pending.fetch_sub(1, Ordering::SeqCst);
+            }
+            if store.stopped() {
+                break;
+            }
+        }
+        // Stopped: the nudges still queued are let go, so a wait on `pending` never hangs on them.
+        while rx.try_recv().is_ok() {
             pending.fetch_sub(1, Ordering::SeqCst);
         }
     });
@@ -713,6 +735,14 @@ impl App {
             let _ = tx.send(());
         });
         let _ = rx.recv_timeout(limit);
+    }
+
+    /// The real exit (`main`, once, right after `finish`): both stores stopped, so nothing is
+    /// written after it, the writers' once-a-second retry included, whatever the last save's own
+    /// lock wait did. `finish_prefs` alone (the tests call it more than once) never stops.
+    pub fn stop_prefs(&self) {
+        self.prefs_store.stop();
+        self.lists_store.stop();
     }
 
     /// At exit: the run stops (its thread ends on its own), the files are written.

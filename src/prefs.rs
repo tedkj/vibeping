@@ -37,6 +37,12 @@ pub struct Store<T> {
     /// `load` found the file there but unreadable (not missing, not garbled): the window started
     /// blind and reads it again (`reread`) until it can (PING-4).
     unread: Arc<AtomicBool>,
+    /// The last write found the command line's lock held for all of `CROSS_WAIT`: its changes
+    /// wait, and the writer thread tries again by itself (`waiting_for_lock`).
+    lock_wait: Arc<AtomicBool>,
+    /// From now on nothing is written (`stop`): only a write already inside `write_atomic` can
+    /// still land, whole or not at all.
+    stopped: Arc<AtomicBool>,
 }
 
 /// What a read of a file that could not be read at start found.
@@ -62,6 +68,8 @@ impl<T> Clone for Store<T> {
             aside: self.aside.clone(),
             garbled_new: self.garbled_new.clone(),
             unread: self.unread.clone(),
+            lock_wait: self.lock_wait.clone(),
+            stopped: self.stopped.clone(),
         }
     }
 }
@@ -144,6 +152,49 @@ fn sweep_temps(path: &Path) {
     }
 }
 
+/// How long a write waits for the command line's lock beside the file (`cross_lock`).
+pub const CROSS_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The lock beside `path` (`<name>.lock`, the one the command line takes for lists.json: the
+/// guard's `lock_or_busy_at` through the folder held as itself), waited for at most `CROSS_WAIT`,
+/// as VibeDNS's window does. `Some(Some(lock))`: held until it drops; `None`: not taken within the
+/// wait (another holds it, or is just letting go of it: the guard answers `Busy` for both, and
+/// every answer but the ones below is tried again within the wait) or the store was stopped;
+/// `Some(None)`: it can never be taken (the folder is not one the guard holds, such as a profile on
+/// a server or the very first save, or a link, a folder or a file with another name sits at the
+/// lock's name): the write goes on unlocked, as before, since the command line refuses to change
+/// the file then. Polled 20 ms apart for the first second, then 100 ms.
+fn cross_lock(path: &Path, stopped: &AtomicBool) -> Option<Option<crate::cli_guard::Lock>> {
+    use crate::cli_guard as guard;
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return Some(None) };
+    let mut lock_name = name.to_os_string();
+    lock_name.push(".lock");
+    let Some(lock_name) = lock_name.to_str().map(str::to_string) else { return Some(None) };
+    let start = std::time::Instant::now();
+    if stopped.load(Ordering::SeqCst) {
+        return None;
+    }
+    // The folder is held once for the whole wait (made never: the write makes it, as before).
+    let Ok(folder) = guard::own_folder(dir, &[], false) else { return Some(None) };
+    loop {
+        // Stopped (the exit gave up): no lock is taken any more.
+        if stopped.load(Ordering::SeqCst) {
+            return None;
+        }
+        match folder.lock_or_busy(&lock_name) {
+            Ok(l) => return Some(Some(l)),
+            Err(guard::AtError::Link | guard::AtError::NotAFile | guard::AtError::NotAFolder | guard::AtError::Name) => return Some(None),
+            Err(_) => {}
+        }
+        let waited = start.elapsed();
+        if waited >= CROSS_WAIT {
+            return None;
+        }
+        let pause = if waited < std::time::Duration::from_secs(1) { 20 } else { 100 };
+        std::thread::sleep(std::time::Duration::from_millis(pause));
+    }
+}
+
 impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'static> Store<T> {
     pub fn new(path: PathBuf) -> Store<T> {
         Store {
@@ -156,6 +207,8 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             aside: Default::default(),
             garbled_new: Default::default(),
             unread: Default::default(),
+            lock_wait: Default::default(),
+            stopped: Default::default(),
         }
     }
 
@@ -250,6 +303,25 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         lock(&self.changes).push(f);
     }
 
+    /// From now on nothing is written: `flush` checks it after taking the store's write, after the
+    /// lock is taken and right before writing, so only a write already inside `write_atomic` can
+    /// still land (whole or not at all). Changes still waiting are lost, as they are when the
+    /// process ends.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether `stop` was called.
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
+    /// Whether the last write met the command line's lock held for all of its wait and left its
+    /// changes waiting: the writer thread tries again by itself.
+    pub fn waiting_for_lock(&self) -> bool {
+        self.lock_wait.load(Ordering::SeqCst) && !lock(&self.changes).is_empty()
+    }
+
     /// Write the unwritten changes: read the file afresh, put every change onto it in order,
     /// write the result, and only then forget the changes. While the file cannot be read nothing
     /// is written and the changes wait for the next write (one still waiting at exit is lost:
@@ -258,8 +330,24 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
     /// own prefs with the changes.
     pub fn flush(&self) {
         let _w = lock(&self.write);
+        // Stopped while this waited for the write: nothing more lands.
+        if self.stopped() {
+            return;
+        }
         let n = lock(&self.changes).len();
         if n == 0 {
+            return;
+        }
+        // Across processes: the lock the command line takes beside lists.json while it changes it
+        // (`lists.json.lock`), so a window's save and a `list save` at the same instant never write
+        // over each other: the whole read, change and write below happen under it. Not taken
+        // within `CROSS_WAIT`: nothing is written now and the changes wait (the writer thread tries
+        // again by itself).
+        let held = cross_lock(&self.path, &self.stopped);
+        self.lock_wait.store(held.is_none(), Ordering::SeqCst);
+        let Some(_held) = held else { return };
+        // The exit may have given up while this waited for the lock.
+        if self.stopped() {
             return;
         }
         let base = match std::fs::read(&self.path) {
@@ -279,6 +367,10 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         let todo: Vec<Change<T>> = lock(&self.changes)[..n].to_vec();
         for f in &todo {
             f(&mut v);
+        }
+        // Stopped while the changes went onto the file: nothing lands.
+        if self.stopped() {
+            return;
         }
         let ok = serde_json::to_vec_pretty(&v).map(|b| write_atomic(&self.path, &b).is_ok()).unwrap_or(false);
         if ok {
