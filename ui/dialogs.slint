@@ -40,6 +40,8 @@ export component PasteBox {
         content-width: Math.max(self.width, input.preferred-width + 8px);
         content-height: Math.max(self.height, input.preferred-height + 4px);
         input := TextInput {
+            // The enclosing component speaks for it to a screen reader, as Slint's LineEdit does.
+            accessible-role: none;
             width: flick.content-width;
             height: flick.content-height;
             text <=> root.text;
