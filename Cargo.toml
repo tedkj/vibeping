@@ -1,6 +1,6 @@
 [package]
 name = "vibeping"
-version = "0.2.1-preview"
+version = "0.2.2-preview"
 description = "VibePing: A live board of the hosts you watch, with every drop and return logged, for change windows and flaky links."
 authors = ["Ted K. Johansen"]
 license = "AGPL-3.0-only"
