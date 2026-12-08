@@ -14,12 +14,18 @@ with a native Slint interface, with no browser engine inside.
 - **Pings at a steady, gentle pace:** one ICMP engine, never a flood.
 - **No admin rights,** ever.
 - **Keeps** its settings and your saved host lists in `%APPDATA%\com.tedkj.vibeping`. The log
-  goes to a file only when you export it.
+  goes to a file only when you export it. The command line's background runs keep their run files
+  in `%LOCALAPPDATA%\com.tedkj.vibeping\runs`, unless `start --out` puts one elsewhere.
 
 ## What it connects to
 
 Only the hosts you ping and the DNS servers that name them, and getvibeware.com when you press
 About's "Check this install". No accounts, no ads, no telemetry.
+
+"Check this install" fetches the signed release list from there. The signature part of the check
+stays offline, so it does not ask whether the signing certificate was revoked. It compares each
+file with the signed release list instead. An old copy of that list can hide that a newer version
+exists. It cannot make a changed file pass.
 
 ## From a script or an AI agent
 
@@ -51,6 +57,10 @@ to, and device paths, other share forms and alternate streams are refused.
 | `list save <name> <host>... [--file <list>] [--interval] [--family]`, `list delete <name>` | The window's Save as (a list of the same name is replaced, as the window says) and Delete, on the same lists.json. A damaged lists.json is never written over. |
 | `help [command]` | Every command and option, with examples, as JSON (made from the same table the command line is read by); with a command's name, that command only. |
 | `version` | The app, its version and the contract. |
+
+A background run (`start run`) leaves the terminal's job when the job allows it, so it keeps
+running after the terminal closes. `stop <id>` ends it. With `--out <file> --overwrite`, the old
+file is gone once the run starts.
 
 A real run on this computer's loopback addresses (the second host and the totals trimmed):
 
@@ -127,8 +137,13 @@ the installer's SHA-256 with the one on the release page:
 Get-FileHash .\VibePing_0.2.2-preview_x64-setup.exe
 ```
 
-Uninstalling (Settings › Apps) removes the app and leaves your settings and host lists where they
-are, so a reinstall finds them.
+Builds are not reproducible yet. The hash and the signature show that your download is the
+published file. They do not show that it was built from this source.
+
+Uninstalling (Settings › Apps) removes the two exes, the licence files, the Start menu shortcut and
+the uninstall entry. Your settings and host lists (`%APPDATA%\com.tedkj.vibeping`) and the command
+line's background runs (`%LOCALAPPDATA%\com.tedkj.vibeping`) stay where they are, so a reinstall
+finds them.
 
 ## What is in this repository
 
@@ -142,7 +157,8 @@ are, so a reinstall finds them.
 
 ## Building from source
 
-You need a current stable Rust toolchain on Windows (the MSVC target).
+You need Rust on Windows (the MSVC target). `rust-toolchain.toml` pins version 1.99.1, and
+rustup picks it up by itself.
 
 ```sh
 cargo build --release --locked
@@ -150,6 +166,13 @@ cargo build --release --locked
 
 The app is then at `target\release\vibeping.exe`, its command line at
 `target\release\vibeping-cli.exe`.
+
+The test suites are kept out of this repository. Comments in the code that name a file under
+`tests/` refer to them. Short codes in comments, such as RAB-3, and mentions of DECISIONS point to
+the author's own notes, which are not published. `cli_guard.rs`, `cli_core.rs` and `cli_runs.rs`
+are the same files in every VibeWare app that has them, byte for byte. Not every app uses every
+part of them. `cargo audit` reports 0 vulnerabilities and a handful of "unmaintained" notices for
+crates the UI toolkit (Slint) pulls in.
 
 ### Building the installer
 
