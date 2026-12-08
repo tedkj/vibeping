@@ -68,7 +68,7 @@ A real run on this computer's loopback addresses (the second host and the totals
 > VibePing-cli.exe run 127.0.0.1 --ref ::1 --for 3s
 {
   "app": "vibeping",
-  "version": "0.2.2-preview",
+  "version": "0.2.3",
   "contract": 2,
   "elevated": false,
   "command": "run",
@@ -134,7 +134,7 @@ Kenneth Johansen" (the certificate's name; right-click, Properties › Digital S
 the installer's SHA-256 with the one on the release page:
 
 ```powershell
-Get-FileHash .\VibePing_0.2.2-preview_x64-setup.exe
+Get-FileHash .\VibePing_0.2.3_x64-setup.exe
 ```
 
 Builds are not reproducible yet. The hash and the signature show that your download is the
