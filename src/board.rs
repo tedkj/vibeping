@@ -24,6 +24,21 @@ pub const MAX_RATE: u32 = 500;
 pub const PAYLOAD: u16 = 32;
 /// The intervals the window offers.
 pub const INTERVALS_MS: [u32; 6] = [200, 500, 1000, 2000, 5000, 10_000];
+
+// The largest board at the fastest interval stays within MAX_RATE: each host is probed once per
+// interval, so raising MAX_HOSTS or adding a faster interval stops the build here instead.
+const _: () = {
+    let mut fastest = INTERVALS_MS[0];
+    let mut i = 1;
+    while i < INTERVALS_MS.len() {
+        if INTERVALS_MS[i] < fastest {
+            fastest = INTERVALS_MS[i];
+        }
+        i += 1;
+    }
+    let per_second = (crate::hosts::MAX_HOSTS as u64 * 1000).div_ceil(fastest as u64);
+    assert!(per_second <= MAX_RATE as u64, "the largest board at the fastest interval would exceed MAX_RATE");
+};
 /// A probe that ends this much later than a sleep of the computer started is not counted.
 const SLEEP_GRACE_MS: u64 = 1000;
 /// A sleep shorter than this goes unremarked (a laptop's lid closed and opened at once still is).
