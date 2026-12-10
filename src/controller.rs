@@ -10,6 +10,7 @@ use crate::export::CsvFormat;
 use crate::hosts::{self, Family, Parsed, Resolve, Target, Unresolved};
 use crate::lists::{Lists, MAX_LISTS, SavedList, list_name};
 use crate::log::{self, Event, HostRef, Log};
+use crate::portable::Mode;
 use crate::prefs::{Change, Reread, Store, write_atomic};
 use crate::stats::{Sample, State as HostState};
 use crate::{AppWindow, CheckDot, CheckRow, DetailInfo, DialogKind, EventRow, Prefs, StatItem, SummaryInfo, Theme, TileRow, ToastItem, ToastKind};
@@ -46,6 +47,9 @@ pub type SaveAs = Box<dyn Fn(&str) -> Option<PathBuf>>;
 
 /// What the controller needs from the outside world; the tests hand it fakes.
 pub struct Services {
+    /// Installed, or portable (settings and lists beside the exe, or in memory on a stick that
+    /// cannot be written).
+    pub mode: Mode,
     pub net: Arc<dyn Network>,
     pub resolve: Arc<dyn Resolve>,
     pub clock: Arc<dyn Clock>,
@@ -75,13 +79,15 @@ pub struct Services {
 pub type Fetcher<A, R> = Arc<dyn Fn(&A) -> R + Send + Sync>;
 
 impl Services {
-    /// The real services. `fetch` is the release-list fetcher: `main` hands in the exe's
-    /// `net::fetch_release_list`, and is the only place that names it.
-    pub fn system(fetch: Fetcher<str, Fetched>) -> Services {
+    /// The real services, in this mode (`portable::detect`, decided in `main`). `fetch` is the
+    /// release-list fetcher: `main` hands in the exe's `net::fetch_release_list`, and is the only
+    /// place that names it.
+    pub fn system(mode: Mode, fetch: Fetcher<str, Fetched>) -> Services {
         // The exe's identity as this process started from it, taken now, before an install
         // could replace it, and handed to every check.
         let started = crate::trust::exe_identity();
         Services {
+            mode,
             net: Arc::new(crate::icmp::Icmp),
             resolve: Arc::new(hosts::System),
             clock: Arc::new(clock::System::new()),
@@ -109,6 +115,9 @@ impl Services {
 
 /// How often the window looks whether a running check has its answer.
 const CHECK_POLL_MS: u64 = 50;
+
+/// What Windows records of any program it runs: said where portable mode is (the chip's tip).
+const PORTABLE_TRACE: &str = "Nothing goes to this PC's profile or registry, but Windows still records that a program ran (Prefetch, recent-programs lists).";
 
 /// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE):
 /// past it the answer is `TimedOut`, whatever the site or a proxy is doing, and the thread is
@@ -394,9 +403,18 @@ impl App {
         ui.set_toasts(ModelRc::from(app.toasts.clone()));
         ui.set_check_rows(ModelRc::from(app.check_rows.clone()));
         app.show_rows(&Rows::idle());
-        // About's version line (no portable mode: always the installed copy).
+        // About's version line.
         let bits = if cfg!(target_pointer_width = "64") { "64-bit" } else { "32-bit" };
-        ui.set_about_line(s(format!("version {} · {bits} · installed for you", crate::VERSION)));
+        let how = if app.svc.mode.portable() { "portable" } else { "installed for you" };
+        ui.set_about_line(s(format!("version {} · {bits} · {how}", crate::VERSION)));
+        // The Portable chip and its tip: where the settings are, and what Windows still records.
+        ui.set_portable(app.svc.mode.portable());
+        let data = app.svc.mode.dir().map(|d| d.join(crate::portable::DATA).to_string_lossy().into_owned()).unwrap_or_default();
+        ui.set_portable_tip(s(match &app.svc.mode {
+            Mode::Portable { .. } => format!("Settings and saved lists are kept in {data}. {PORTABLE_TRACE}"),
+            Mode::ReadOnly { .. } => format!("{data} cannot be written: settings and saved lists are kept until VibePing closes. {PORTABLE_TRACE}"),
+            Mode::Installed => String::new(),
+        }));
         app.wire(ui);
         let last = app.st.borrow().lists.last.clone();
         if let Some(l) = last.filter(|l| hosts::parse(&l.text).ok()) {
@@ -408,6 +426,9 @@ impl App {
         }
         if app.lists_store.broken() {
             app.toast("lists.json could not be read: no saved lists are shown, and the old file will be kept as lists.json.broken.", ToastKind::Error, None);
+        }
+        if matches!(app.svc.mode, Mode::ReadOnly { .. }) {
+            app.toast("Portable, read-only: settings and saved lists will not be kept.", ToastKind::Info, None);
         }
         // There but unreadable (another program holds it): start blind, say so, read it again.
         if app.prefs_store.unread() {
@@ -501,8 +522,9 @@ impl App {
         self.st.borrow_mut().check_rx = Some(rx);
         ui.set_checking(true);
         let (inspect, fetch, release) = (self.svc.inspect.clone(), self.svc.fetch.clone(), self.svc.release.clone());
-        // No portable mode: always the installed copy, so the uninstaller is checked too.
-        let installed = true;
+        // Installed: the uninstaller and the command line are checked too. A portable copy has
+        // no uninstaller: its exe alone.
+        let installed = !self.svc.mode.portable();
         std::thread::spawn(move || {
             let local = inspect(&installed);
             // The exe updated or replaced under this one while it ran: nothing to compare.
@@ -1561,6 +1583,11 @@ impl App {
         }
     }
 
+    /// The status line, with `Portable · ` in front of it in a portable copy.
+    fn portable_status(&self, t: String) -> String {
+        if self.svc.mode.portable() && !t.is_empty() { format!("Portable · {t}") } else { t }
+    }
+
     // ---------- toasts ----------
 
     /// A toast, bottom right: errors stay 10 s, the rest 5 s. With `reveal` it offers "Show".
@@ -1676,7 +1703,7 @@ impl App {
             ui.set_can_reresolve(false);
             ui.set_tiles_note(s("No hosts yet. Edit list: paste one host per line, an address or a name, then a label if you like. Up to 100."));
             ui.set_summary(SummaryInfo { hosts: s("—"), answering: s("—"), down: s("—"), outages: s("—"), longest: s("—"), ..Default::default() });
-            ui.set_status_left(s(if self.st.borrow().opening.is_some() { "Reading the list…" } else { "Ready · no list" }));
+            ui.set_status_left(s(self.portable_status(if self.st.borrow().opening.is_some() { "Reading the list…" } else { "Ready · no list" }.to_string())));
             ui.set_status_warn(false);
             ui.set_status_right(s(format!("ICMP {PAYLOAD} bytes")));
             ui.set_window_title(s("VibePing"));
@@ -1791,7 +1818,7 @@ impl App {
         ui.set_can_reresolve(names);
         ui.set_tiles_note(s(""));
         ui.set_summary(summary);
-        ui.set_status_left(s(status.join(" · ")));
+        ui.set_status_left(s(self.portable_status(status.join(" · "))));
         ui.set_status_warn(warn);
         ui.set_status_right(s(right));
         ui.set_window_title(s(format!("{list_title} · VibePing")));

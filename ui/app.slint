@@ -59,6 +59,9 @@ export component AppWindow inherits Window {
     in property <bool> marked;
     in property <bool> can-reresolve;
     in property <bool> has-events;
+    // Portable: the chip, and its tip (the data folder and what Windows still records).
+    in property <bool> portable;
+    in property <string> portable-tip;
 
     // ---- the board ----
     in property <SummaryInfo> summary;
@@ -161,6 +164,8 @@ export component AppWindow inherits Window {
                 marked: root.marked;
                 can-reresolve: root.can-reresolve;
                 has-events: root.has-events;
+                portable: root.portable;
+                portable-tip: root.portable-tip;
                 inert: root.blocked;
                 list-picked(i) => { root.list-picked(i); }
                 save-as => { root.save-as(); }

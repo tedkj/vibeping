@@ -21,6 +21,7 @@ pub mod icmp;
 pub mod launch;
 pub mod lists;
 pub mod log;
+pub mod portable;
 pub mod prefs;
 pub mod stats;
 pub mod text;

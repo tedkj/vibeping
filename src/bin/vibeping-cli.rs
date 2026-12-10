@@ -24,17 +24,26 @@ fn main() {
     std::process::exit(vibeping::cli::run(std::env::args_os().skip(1).collect(), || vibeping::cli::Services::system(folders())));
 }
 
-/// The app's folders, the window's own, fetched without Windows checking that they are there
-/// (`host::paths_unverified`: a profile redirected to a share is never contacted; the command line
-/// judges the text before anything opens it).
-fn folders() -> vibeping::host::Paths {
+/// The app's folders, as the window takes them: the profile's, fetched without Windows checking
+/// that they are there (`host::paths_unverified`: a profile redirected to a share is never
+/// contacted; the command line judges the text before anything opens it), or a portable copy's
+/// beside the exe (a `portable` file there, or a removable disk: `portable::portable_dir`, which
+/// writes nothing, unlike the window's probe). The other place is carried too, so an output never
+/// goes into either.
+fn folders() -> vibeping::cli::Home {
+    let exe = vibeping::portable::final_path(&std::env::current_exe().unwrap_or_default());
+    let installed = vibeping::host::paths_unverified();
+    let beside = exe.parent().map(vibeping::portable::paths);
     #[allow(unused_mut)]
-    let mut paths = vibeping::host::paths_unverified();
+    let mut home = match vibeping::portable::portable_dir(&exe) {
+        Some(d) => vibeping::cli::Home { paths: vibeping::portable::paths(&d), portable: Some(d), also: vec![installed.config, installed.local_data] },
+        None => vibeping::cli::Home { paths: installed, portable: None, also: beside.map(|b| vec![b.config, b.local_data]).unwrap_or_default() },
+    };
     // Live checks only: the app's folders in a place of the developer's choosing, as the
     // window's exe takes them, so nothing touches the real profile. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
-    if let Some(home) = std::env::var_os("VIBEPING_DEV_HOME").map(std::path::PathBuf::from) {
-        paths = vibeping::host::Paths { config: home.join("config"), local_data: home.join("local") };
+    if let Some(h) = std::env::var_os("VIBEPING_DEV_HOME").map(std::path::PathBuf::from) {
+        home = vibeping::cli::Home { paths: vibeping::host::Paths { config: h.join("config"), local_data: h.join("local") }, portable: None, also: Vec::new() };
     }
-    paths
+    home
 }

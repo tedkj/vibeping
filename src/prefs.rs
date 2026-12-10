@@ -43,6 +43,8 @@ pub struct Store<T> {
     /// From now on nothing is written (`stop`): only a write already inside `write_atomic` can
     /// still land, whole or not at all.
     stopped: Arc<AtomicBool>,
+    /// Never written (portable on a write-protected stick): changes live in memory only.
+    memory_only: bool,
 }
 
 /// What a read of a file that could not be read at start found.
@@ -70,6 +72,7 @@ impl<T> Clone for Store<T> {
             unread: self.unread.clone(),
             lock_wait: self.lock_wait.clone(),
             stopped: self.stopped.clone(),
+            memory_only: self.memory_only,
         }
     }
 }
@@ -177,6 +180,11 @@ fn cross_lock(path: &Path, stopped: &AtomicBool) -> Option<Option<crate::cli_gua
     // The folder is held once for the whole wait, made when missing, so the very first save of a
     // fresh profile takes the lock too (unlocked, a first change and a command line's change at
     // the same instant lost one); a folder that cannot be made writes unlocked, and fails, as before.
+    // The guard makes the folder but not a missing one above it: a fresh portable copy's
+    // `VibePing-data` is made first (one folder; in the profile that is AppData, always there).
+    if let Some(up) = dir.parent() {
+        let _ = std::fs::create_dir(up);
+    }
     let Ok(folder) = guard::own_folder(dir, &[], true) else { return Some(None) };
     loop {
         // Stopped (the exit gave up): no lock is taken any more.
@@ -211,7 +219,18 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             unread: Default::default(),
             lock_wait: Default::default(),
             stopped: Default::default(),
+            memory_only: false,
         }
+    }
+
+    /// A store that reads `path` but never writes anything (portable mode on a write-protected
+    /// stick): the window's changes live in memory and are lost at exit.
+    pub fn memory_only(path: PathBuf) -> Store<T> {
+        Store { memory_only: true, ..Store::new(path) }
+    }
+
+    pub fn is_memory_only(&self) -> bool {
+        self.memory_only
     }
 
     pub fn path(&self) -> &Path {
@@ -220,9 +239,12 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
 
     /// The prefs, defaults when missing, garbled or unreadable now. Reads only; a garbled file
     /// is noted (`broken`) and kept aside by the first write, an unreadable one is noted
-    /// (`unread`) and read again by `reread`. Stale temp files of an earlier write go.
+    /// (`unread`) and read again by `reread`. Stale temp files of an earlier write go (not from
+    /// a memory-only store, which removes nothing either).
     pub fn load(&self) -> T {
-        sweep_temps(&self.path);
+        if !self.memory_only {
+            sweep_temps(&self.path);
+        }
         let v = match std::fs::read(&self.path) {
             Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|_| {
                 self.broken.store(true, Ordering::Relaxed);
@@ -338,6 +360,15 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         }
         let n = lock(&self.changes).len();
         if n == 0 {
+            return;
+        }
+        // Memory only: the changes go onto this window's own prefs, and nothing touches the disk.
+        if self.memory_only {
+            let mut changes = lock(&self.changes);
+            let mut own = lock(&self.own);
+            for f in changes.drain(..n) {
+                f(&mut own);
+            }
             return;
         }
         // Across processes: the lock the command line takes beside lists.json while it changes it

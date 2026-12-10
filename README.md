@@ -15,7 +15,12 @@ with a native Slint interface, with no browser engine inside.
 - **No admin rights,** ever.
 - **Keeps** its settings and your saved host lists in `%APPDATA%\com.tedkj.vibeping`. The log
   goes to a file only when you export it. The command line's background runs keep their run files
-  in `%LOCALAPPDATA%\com.tedkj.vibeping\runs`, unless `start --out` puts one elsewhere.
+  in `%LOCALAPPDATA%\com.tedkj.vibeping\runs`, unless `start --out` puts one elsewhere. Run from
+  a USB stick (or with a file named `portable` next to the exe) it keeps all of that in
+  `VibePing-data` beside the exe instead. VibePing itself then writes nothing to the PC's profile or
+  registry, but Windows still records that a program ran (Prefetch, recent-programs lists). A saved
+  IPv6 link-local address with a zone (`fe80::1%12`) names this PC's network interface, so on
+  another PC it may need another zone.
 
 ## What it connects to
 
@@ -137,13 +142,18 @@ the installer's SHA-256 with the one on the release page:
 Get-FileHash .\VibePing_0.2.4_x64-setup.exe
 ```
 
+There is a portable copy too, `VibePing_<version>_x64-portable.zip`, on the same release page: the
+same two signed exes with a file named `portable` beside them, and no installer. Unzip it anywhere
+and start `VibePing.exe`; it keeps what it saves in `VibePing-data` next to the exe. Its SHA-256 is in
+`SHA256SUMS.txt` as well.
+
 Builds are not reproducible yet. The hash and the signature show that your download is the
 published file. They do not show that it was built from this source.
 
 Uninstalling (Settings › Apps) removes the two exes, the licence files, the Start menu shortcut and
 the uninstall entry. Your settings and host lists (`%APPDATA%\com.tedkj.vibeping`) and the command
 line's background runs (`%LOCALAPPDATA%\com.tedkj.vibeping`) stay where they are, so a reinstall
-finds them.
+finds them. A `VibePing-data` folder beside the exe stays too, and the uninstaller says where it is.
 
 ## What is in this repository
 

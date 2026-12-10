@@ -113,7 +113,7 @@ component Link {
 }
 
 export component AboutDialog {
-    // "version 0.1.0 · 64-bit · installed for you" (the controller's words).
+    // "version 0.1.0 · 64-bit · installed for you" or "· portable" (the controller's words).
     in property <string> line;
     // Signature, Files, Version.
     in property <[CheckRow]> rows;
@@ -188,7 +188,7 @@ export component AboutDialog {
                         Rectangle { height: 1px; background: Theme.line; }
                         Fact { label: "Network"; value: "Only the hosts you ping and the DNS servers that name them, and Check this install when you press it"; }
                         Rectangle { height: 1px; background: Theme.line; }
-                        Fact { label: "Keeps"; value: "Settings and saved host lists, in %APPDATA%\\com.tedkj.vibeping"; }
+                        Fact { label: "Keeps"; value: "Settings and saved host lists, in %APPDATA%\\com.tedkj.vibeping, or beside the exe when portable"; }
                         Rectangle { height: 1px; background: Theme.line; }
                     }
                     Rectangle {

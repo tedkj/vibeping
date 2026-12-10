@@ -299,9 +299,13 @@ pub struct Services {
     pub to_local: ToLocal,
     /// A local date and time as a moment (`--from`): `clock::local_wall`, UTC in the tests.
     pub from_local: crate::clock::FromLocal,
-    /// The app's folders (`host::paths`, or the dev home): lists.json is read from `config`, run
-    /// files go to `local_data\runs`.
+    /// The app's folders (`host::paths_unverified`, a portable copy's beside its exe, or the dev
+    /// home): lists.json is read from `config`, run files go to `local_data\runs`.
     pub paths: crate::host::Paths,
+    /// A portable copy's exe folder: its `VibePing-data` is made right before the first write.
+    pub portable: Option<PathBuf>,
+    /// The other place the window's folders could be (installed or portable): never written into.
+    pub also: Vec<PathBuf>,
     pub spawn: Spawn,
     /// Whether the process of this id, started then (ms since 1970, when known), is still
     /// running (`start` asks about its copy until it holds its place).
@@ -325,7 +329,7 @@ pub struct Services {
 
 impl Services {
     /// The real services: Windows' ICMP and resolver, the system clocks, these folders.
-    pub fn system(paths: crate::host::Paths) -> Services {
+    pub fn system(home: Home) -> Services {
         let elevated = guard::elevation();
         Services {
             net: Arc::new(crate::icmp::Icmp),
@@ -334,7 +338,9 @@ impl Services {
             manual: None,
             to_local: crate::clock::local,
             from_local: crate::clock::local_wall,
-            paths,
+            paths: home.paths,
+            portable: home.portable,
+            also: home.also,
             spawn: Box::new(cli_runs::spawn_detached),
             alive: Box::new(cli_runs::process_alive),
             csv_format: crate::host::csv_format,
@@ -368,6 +374,31 @@ impl Services {
     fn runs_config(&self) -> cli_runs::Config {
         runs_config_at(self.runs(), self.protect_system)
     }
+
+    /// Right before the first write into a portable copy's folders: `VibePing-data` made, the one
+    /// folder above the data folders that the shared library does not make. A failure to make it
+    /// is left to the write that follows, which refuses in its own words (a write-protected
+    /// stick). A link at that name is refused here: the library would go through it.
+    fn make_data_root(&self) -> Result<(), Failure> {
+        if let Some(dir) = &self.portable {
+            let _ = crate::portable::make_data_root(dir);
+            if crate::portable::data_root_is_link(dir) {
+                return Err(Failure::refused("VibePing-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Where the window keeps its settings and lists, and the command line its runs.
+#[derive(Clone, Debug)]
+pub struct Home {
+    /// The app's folders (`host::paths_unverified`, a portable copy's beside its exe, or a dev home's).
+    pub paths: crate::host::Paths,
+    /// A portable copy's exe folder.
+    pub portable: Option<PathBuf>,
+    /// The other place the window's folders could be (installed or portable): never written into.
+    pub also: Vec<PathBuf>,
 }
 
 /// The run machinery's config for VibePing's runs folder: no states of its own, nothing to
@@ -645,9 +676,12 @@ fn protected(svc: &Services) -> Protected {
 // this PC.
 use core::PROFILE_OFF_PC;
 
-/// VibePing's own folders (settings, local data).
-fn own_folders(svc: &Services) -> [PathBuf; 2] {
-    [svc.paths.config.clone(), svc.paths.local_data.clone()]
+/// VibePing's own folders (settings, local data), and the other place the window's folders could
+/// be (installed or portable).
+fn own_folders(svc: &Services) -> Vec<PathBuf> {
+    let mut own = vec![svc.paths.config.clone(), svc.paths.local_data.clone()];
+    own.extend(svc.also.iter().cloned());
+    own
 }
 
 /// The refusal of a command that needs one of VibePing's own folders (`folder`: the settings for
@@ -950,6 +984,7 @@ fn list(call: &Call, svc: &Services) -> Result<J, Failure> {
     };
     // The settings folder: not on this PC is never opened; held as itself, made when missing.
     own_here(&svc.paths.config)?;
+    svc.make_data_root()?;
     let folder = guard::own_folder(&svc.paths.config, &[], true).map_err(|r| match r {
         guard::WalkRefusal::Missing { .. } => Failure::new("not_found", "VibePing's settings folder is not there and could not be made, so nothing was changed.").with_path(&svc.paths.config),
         r => Failure::refused("VibePing's settings folder could not be walked to as itself, so nothing was changed.", r.word()).with_path(&svc.paths.config),
@@ -2577,6 +2612,7 @@ fn start_run(call: &Call, svc: &Services) -> Result<J, Failure> {
     let parsed = call.parsed();
     let p = work_out(call, svc, "start")?;
     let t = when(parsed, svc, "start")?;
+    svc.make_data_root()?;
     let cfg = svc.runs_config();
     let host = RunHost { svc, call };
     let (from, to) = (svc.iso(t.at), svc.iso(t.end(p.for_ms)));
