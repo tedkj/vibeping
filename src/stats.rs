@@ -35,7 +35,7 @@ pub enum Loss {
     Error { status: u32, from: IpAddr },
     /// It never left this computer (no route, the adapter disabled, out of resources).
     Local(u32),
-    /// An echo reply, but from another address than the host's: not the host's answer (SNB5).
+    /// An echo reply, but from another address than the host's: not the host's answer.
     Stranger { from: IpAddr },
 }
 

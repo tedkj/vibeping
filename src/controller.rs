@@ -79,7 +79,7 @@ impl Services {
     /// `net::fetch_release_list`, and is the only place that names it.
     pub fn system(fetch: Fetcher<str, Fetched>) -> Services {
         // The exe's identity as this process started from it, taken now, before an install
-        // could replace it, and handed to every check (FED3, RVD7).
+        // could replace it, and handed to every check.
         let started = crate::trust::exe_identity();
         Services {
             net: Arc::new(crate::icmp::Icmp),
@@ -110,7 +110,7 @@ impl Services {
 /// How often the window looks whether a running check has its answer.
 const CHECK_POLL_MS: u64 = 50;
 
-/// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE, review RAB-3):
+/// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE):
 /// past it the answer is `TimedOut`, whatever the site or a proxy is doing, and the thread is
 /// left to end by itself (the real fetcher's read loop stops at the same deadline, and WinHTTP's
 /// own timeouts bound each step); its late answer goes nowhere.
@@ -314,7 +314,7 @@ pub struct App {
     lists_tx: Sender<()>,
     /// Nudges sent to the writer threads and not yet done.
     pending: Arc<AtomicUsize>,
-    /// Files that could not be read at start (PING-4): read again every `RETRY_MS` until they
+    /// Files that could not be read at start: read again every `RETRY_MS` until they
     /// can be, each read on its own thread (its answer lands in the slot).
     blind: RefCell<[Blind; 2]>,
     retry: Timer,
@@ -505,7 +505,7 @@ impl App {
         let installed = true;
         std::thread::spawn(move || {
             let local = inspect(&installed);
-            // The exe updated or replaced under this one while it ran: nothing to compare (FED3).
+            // The exe updated or replaced under this one while it ran: nothing to compare.
             let rows = if local.replaced {
                 crate::check::replaced_rows(&release, &local)
             } else {
@@ -666,7 +666,7 @@ impl App {
             let last = ls.last.clone();
             let (empty, dropped) = {
                 let mut st = self.st.borrow_mut();
-                // A list saved blind that the file had no room for (R-PING-2): said, and the
+                // A list saved blind that the file had no room for: said, and the
                 // board's list is an unsaved one again.
                 let n = st.current.name.clone();
                 let dropped = (st.board.is_some() && !n.is_empty() && ls.find(&n).is_none()).then_some(n);
@@ -714,10 +714,10 @@ impl App {
     /// At exit (and in tests): let the writer threads write the last changes (at most
     /// `FINISH_MS`), then write what is still unwritten onto each file as it is now, on a thread
     /// of its own, waited for at most `FINISH_MS` too: a file on a share that stopped answering
-    /// never holds the window's thread for good (PING-8). A writer still busy then is not waited
+    /// never holds the window's thread for good. A writer still busy then is not waited
     /// for: at exit the process ends it, and the changes it had not written are lost, unsaid
     /// (nothing can be said after the window is gone). The file is whole either way (old or
-    /// new); a temp file it left goes at the next start (`prefs::Store::load`, R-PING-4).
+    /// new); a temp file it left goes at the next start (`prefs::Store::load`).
     pub fn finish_prefs(&self) {
         let start = Instant::now();
         let limit = Duration::from_millis(FINISH_MS);
@@ -1264,7 +1264,7 @@ impl App {
             match st.lists.find(&n) {
                 Some(l) => (format!("Replaces the saved list “{}”.", l.name), true),
                 None if n.is_empty() => ("Give the list a name.".to_string(), false),
-                // PING-4: what lists.json holds is not known yet; a list of this name there goes.
+                // What lists.json holds is not known yet; a list of this name there goes.
                 None if blind => ("The saved lists cannot be read yet: a saved list of this name will be replaced.".to_string(), true),
                 None if !st.lists.has_room_for(&n) => (format!("{MAX_LISTS} saved lists: delete one to save another."), false),
                 None => (String::new(), true),
@@ -1282,7 +1282,7 @@ impl App {
         if name.is_empty() {
             return;
         }
-        // PING-3: never "Saved" for a list that would not fit.
+        // Never "Saved" for a list that would not fit.
         if !self.st.borrow().lists.has_room_for(&name) {
             self.toast(&format!("{MAX_LISTS} saved lists: delete one to save another."), ToastKind::Error, None);
             return;
@@ -1294,7 +1294,7 @@ impl App {
         };
         let (a, b) = (l.clone(), l.clone());
         self.save_lists(move |ls| {
-            // A file found full when the change goes onto it (R-PING-2): the last list is an
+            // A file found full when the change goes onto it: the last list is an
             // unsaved one then, never named as saved.
             let saved = ls.save_as(a.clone());
             ls.last = Some(if saved { b.clone() } else { SavedList { name: String::new(), ..b.clone() } });
@@ -1311,7 +1311,7 @@ impl App {
 
     fn ask_delete(&self) {
         let Some(name) = self.picked_list() else { return };
-        // R-PING-3: the delete goes onto lists.json once read, a list of this name there too.
+        // The delete goes onto lists.json once read, a list of this name there too.
         let text = if self.blind.borrow()[LISTS].on {
             "The saved list goes, and so does a saved list of this name in lists.json, which cannot be read yet. The board stays as it is, and so does the log."
         } else {
@@ -1404,7 +1404,7 @@ impl App {
         if self.log.borrow().events.is_empty() {
             return;
         }
-        // One at a time, and never a click that does nothing (PING-6): the window stays.
+        // One at a time, and never a click that does nothing: the window stays.
         if self.st.borrow().export.is_some() {
             self.toast("The last export is still being written: try again once it is done.", ToastKind::Info, None);
             return;

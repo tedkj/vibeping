@@ -108,7 +108,7 @@ impl Lists {
     }
 
     /// Whether a list of this name can be saved: one of that name is there to replace, or there
-    /// is room for one more (PING-3).
+    /// is room for one more.
     pub fn has_room_for(&self, name: &str) -> bool {
         self.lists.len() < MAX_LISTS || self.position(name).is_some()
     }

@@ -44,7 +44,7 @@ const SLEEP_GRACE_MS: u64 = 1000;
 /// A sleep shorter than this goes unremarked (a laptop's lid closed and opened at once still is).
 const SLEEP_NOTE_MS: u64 = 2000;
 /// A probe that has not ended this long after its own timeout never will: Windows gave no
-/// completion. It ends uncounted, so its host's later results are not held for good (PING-2).
+/// completion. It ends uncounted, so its host's later results are not held for good.
 /// Generous: a completion the engine's thread has not collected yet (a stalled machine) is no
 /// reason to say Windows gave none.
 const NO_END_GRACE_MS: u64 = 5000;
@@ -118,7 +118,7 @@ pub trait Prober: Send {
     /// The families whose ICMP handle could not be made since last asked, `(ipv6, Win32 error)`,
     /// each told once: their sends fail at once from then on with `icmp::NO_HANDLE`. Asked
     /// after each round of sends; the board stops the run only when none of its hosts can be
-    /// probed (PING-5, R-PING-5).
+    /// probed.
     fn no_handle(&mut self) -> Vec<(bool, u32)> {
         Vec::new()
     }
@@ -204,7 +204,7 @@ pub struct Host {
     next_due: u64,
     queued: bool,
     held: bool,
-    /// Its next send is the one try again of a refused send (R-PING-7).
+    /// Its next send is the one try again of a refused send.
     retry: bool,
     next_seq: u32,
     next_commit: u32,
@@ -474,7 +474,7 @@ impl Board {
     }
 
     /// The probes that ended, taken in; then the count of requests out is the prober's own
-    /// (`out`, R-PING-1): a probe the board ended without its completion (PING-2) keeps its
+    /// (`out`): a probe the board ended without its completion keeps its
     /// slot until that comes, if ever, and a late one gives it back.
     pub fn take_ended(&mut self, done: Vec<Done>, asleep_ms: u64, out: usize) {
         for d in done {
@@ -485,7 +485,7 @@ impl Board {
         }
     }
 
-    /// A send refused with IP_NO_RESOURCES (no slot, or Windows itself short, R-PING-1/7): it
+    /// A send refused with IP_NO_RESOURCES (no slot, or Windows itself short): it
     /// never went out, so it is undone (not a loss) and its host waits at the head of the queue
     /// for the next round, late for it. Once only: a retry refused again is a loss with its
     /// reason (`false`, the caller ends it). False too when it is not the host's newest probe
@@ -514,9 +514,9 @@ impl Board {
         true
     }
 
-    /// Probes out longer than their timeout and `NO_END_GRACE_MS` end uncounted (PING-2): Windows gave no
+    /// Probes out longer than their timeout and `NO_END_GRACE_MS` end uncounted: Windows gave no
     /// completion, and without an end every later result of the host would wait for good. The
-    /// slot stays taken (R-PING-1): the prober keeps its buffer, the API may still write it, and
+    /// slot stays taken: the prober keeps its buffer, the API may still write it, and
     /// `pump` takes the count of requests out from the prober, so a late completion frees it. One
     /// log line per run; one out across a sleep ends as the sleep rule says, without it.
     fn end_the_never_ending(&mut self, now: u64, wall: i64, asleep_ms: u64) {
@@ -686,9 +686,9 @@ pub fn pump(board: &Mutex<Board>, prober: &mut dyn Prober, clock: &dyn Clock, do
     if let Some(&(v6, e)) = lost.last() {
         // No host of the run can be probed: it stops with words, and no host counts a loss for
         // it. One family's handle alone stops only its hosts: their probes fail at once, told
-        // as such (R-PING-5).
+        // as such.
         let dead = b.no_handle;
-        // A name still resolving counts as alive (R-PING-8): it may give the other family.
+        // A name still resolving counts as alive: it may give the other family.
         if b.running && b.hosts.iter().all(|h| !h.resolving && h.target.is_none_or(|t| dead[t.ip.is_ipv6() as usize].is_some())) {
             let (now, wall) = (clock.now_ms(), clock.wall_ms());
             b.note(now, wall, None, NoteKind::Fatal(crate::icmp::no_handle(e, v6)));
@@ -696,7 +696,7 @@ pub fn pump(board: &Mutex<Board>, prober: &mut dyn Prober, clock: &dyn Clock, do
         }
     }
     // Refused with IP_NO_RESOURCES: never went out, so the host tries once more next round,
-    // first in line as it was (R-PING-1); refused again, a loss with its reason (R-PING-7).
+    // first in line as it was; refused again, a loss with its reason.
     let (no_slot, failed): (Vec<Done>, Vec<Done>) = failed.into_iter().partition(|d| d.result == Err(Loss::Local(crate::icmp::NO_RESOURCES)));
     for d in no_slot.into_iter().rev() {
         if !b.refused(d.tag) {

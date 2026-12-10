@@ -24,10 +24,10 @@ use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 pub const SUCCESS: u32 = IP_SUCCESS;
 pub const TIMED_OUT: u32 = IP_REQ_TIMED_OUT;
 pub const GENERAL_FAILURE: u32 = IP_GENERAL_FAILURE;
-/// No slot free for the request: it never went out (the board sends it later, R-PING-1).
+/// No slot free for the request: it never went out (the board sends it later).
 pub const NO_RESOURCES: u32 = IP_NO_RESOURCES;
 /// Marks a local failure's status as the Win32 error a family's ICMP handle could not be made
-/// with (not an IP status): `NO_HANDLE | error` (R-PING-5).
+/// with (not an IP status): `NO_HANDLE | error`.
 pub const NO_HANDLE: u32 = 1 << 31;
 
 /// A status in plain words (tiles, the log, the export).
@@ -85,7 +85,7 @@ pub fn loss_words(l: &Loss, ipv6: bool) -> String {
 
 /// What a probe's end says. `from` is the replying address when the reply struct was filled in,
 /// `target` the address the probe went to. An echo reply counts only from the target: from any
-/// other address, or with no sender at all, it is a host loss that names who answered (SNB5, the same rule as VibeTrace's
+/// other address, or with no sender at all, it is a host loss that names who answered (the same rule as VibeTrace's
 /// `icmp::sent_outcome`). Windows itself matches a reply to its request (identifier, sequence).
 pub fn result(status: u32, from: Option<IpAddr>, target: IpAddr, rtt_us: u32) -> Result<u32, Loss> {
     let from = from.filter(|a| !a.is_unspecified());
@@ -93,7 +93,7 @@ pub fn result(status: u32, from: Option<IpAddr>, target: IpAddr, rtt_us: u32) ->
         (IP_SUCCESS, Some(from)) if from == target => Ok(rtt_us),
         (IP_SUCCESS, Some(from)) => Err(Loss::Stranger { from }),
         // An echo with no sender (0.0.0.0 or ::) is not the target's either: the host's loss,
-        // never "it cannot leave this computer" (rev-apply-B APB4).
+        // never "it cannot leave this computer".
         (IP_SUCCESS, None) => Err(Loss::Stranger { from: if target.is_ipv6() { Ipv6Addr::UNSPECIFIED.into() } else { Ipv4Addr::UNSPECIFIED.into() } }),
         (IP_REQ_TIMED_OUT, _) => Err(Loss::Timeout),
         (
@@ -233,7 +233,7 @@ impl IcmpProber {
             let buf = s.buf.as_mut_ptr().cast::<c_void>();
             // SAFETY: the request's completion ran, so the API is done writing the buffer; it is
             // ours, aligned and `size` bytes long, and parsing puts the first reply at its start.
-            // The last error is read on the line after the parse that set it (FA4).
+            // The last error is read on the line after the parse that set it.
             let (n, err, status, from) = unsafe {
                 if s.v6 {
                     let n = Icmp6ParseReplies(buf, size);
@@ -319,9 +319,9 @@ impl Prober for IcmpProber {
             return Err(Loss::Local(err));
         }
         // A non-zero return (the synchronous form's count, not documented with an APC) stays
-        // out until its APC: NT queues the APC of an I/O that completed at once too, so freeing
-        // the slot now could hand a buffer the API still writes to the next request (PING-2,
-        // fable-audit FA16 weighed and kept).
+        // out until its APC: NT queues the APC of an I/O that completed at once too, so
+        // freeing the slot now could hand a buffer the API still writes to the next
+        // request.
         s.busy = true;
         self.busy += 1;
         Ok(())

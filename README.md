@@ -168,7 +168,7 @@ The app is then at `target\release\vibeping.exe`, its command line at
 `target\release\vibeping-cli.exe`.
 
 The test suites are kept out of this repository. Comments in the code that name a file under
-`tests/` refer to them. Short codes in comments, such as RAB-3, and mentions of DECISIONS point to
+`tests/` refer to them. Mentions of DECISIONS in comments point to
 the author's own notes, which are not published. The command line's shared plumbing
 (`cli_guard`, `cli_core` and `cli_runs`) is the `vibeware-cli` library, the same for every
 VibeWare app. Not every app uses every part of it. `cargo audit` reports 0 vulnerabilities and a handful of "unmaintained" notices for

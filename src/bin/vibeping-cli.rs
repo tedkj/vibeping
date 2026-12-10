@@ -3,7 +3,7 @@
 // makes a window.
 
 fn main() {
-    // DLL hardening, first of all, as in the window's exe (VibeLink LINK-1): every DLL loaded from
+    // DLL hardening, first of all, as in the window's exe: every DLL loaded from
     // here on comes from System32, never from the exe's own folder. The static imports are
     // covered by the link flag /DEPENDENTLOADFLAG:0x800 (build.rs).
     // SAFETY: a process-wide setting with a valid flag; nothing has been loaded by name yet.
@@ -11,7 +11,7 @@ fn main() {
         use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
         SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
-    // No Windows "No Disk" box (review fix-popup, RX1), and no crash dialog either: a script or
+    // No Windows "No Disk" box, and no crash dialog either: a script or
     // an agent must never be left waiting on a box nobody sees. tests/pe.rs checks this block
     // comes next.
     // SAFETY: a process-wide setting with valid flags, the bits already set kept.

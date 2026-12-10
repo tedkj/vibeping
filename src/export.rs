@@ -2,7 +2,7 @@
 //! the host's label and address, the event in words, the duration in seconds and the round trip
 //! in milliseconds. UTF-8 with a BOM and CRLF line ends, in the user's own list separator and
 //! decimal symbol (Windows' regional settings, the ones Excel opens a .csv with): a Norwegian
-//! Excel opens "a;b;12,400" as three columns, "a,b,12.400" as one (PING-1, the family rule).
+//! Excel opens "a;b;12,400" as three columns, "a,b,12.400" as one (the family rule).
 
 use crate::clock::ToLocal;
 use crate::hosts::clean;

@@ -43,8 +43,8 @@ const POLL_MS: u64 = 250;
 /// A background run rewrites its run file at least this often.
 const SAVE_MS: u64 = 5000;
 const MIN_FOR_MS: u64 = 1000;
-/// A week: "watch the NAS over the weekend" in one run (the window's board runs until Stop; F25
-/// keeps an end).
+/// A week: "watch the NAS over the weekend" in one run (the window's board runs until Stop; the
+/// command line keeps an end).
 const MAX_FOR_MS: u64 = 7 * 24 * 3600 * 1000;
 const DEFAULT_FOR_MS: u64 = 10_000;
 /// `--baseline`: at most an hour of pinging before `--from`.
@@ -1027,7 +1027,7 @@ struct RunMeta {
     id: String,
     file: PathBuf,
     pid: Option<u32>,
-    /// The process's start, ms since 1970: with `pid` it names the process (F26).
+    /// The process's start, ms since 1970: with `pid` it names the process.
     pid_started: Option<i64>,
     from: Option<String>,
     to: Option<String>,
