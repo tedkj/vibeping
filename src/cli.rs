@@ -2439,7 +2439,8 @@ impl Run<'_> {
     fn sample_row(&self, pr: &Probe) -> Vec<String> {
         let csv = CsvFormat::default();
         let e = &self.p.entries[pr.host];
-        let addr = self.addr[pr.host].clone().unwrap_or_default();
+        // The address this probe went to, not the host's newest (a re-resolve may have moved it).
+        let addr = pr.to.to_string();
         let (result, rtt) = match &pr.result {
             Ok(us) => ("reply".to_string(), csv.milli(*us as u64)),
             Err(l) => (crate::icmp::loss_words(l, addr.contains(':')), String::new()),

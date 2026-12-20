@@ -169,6 +169,8 @@ pub enum NoteKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Probe {
     pub host: usize,
+    /// The address it was sent to (a re-resolve may have changed the host's since).
+    pub to: Target,
     pub at_ms: u64,
     pub wall_ms: i64,
     pub result: Result<u32, Loss>,
@@ -178,6 +180,7 @@ pub struct Probe {
 /// A probe out, waiting for its end or for an earlier one of its host.
 #[derive(Clone, Copy, Debug)]
 struct Pending {
+    to: Target,
     at_ms: u64,
     wall_ms: i64,
     asleep_ms: u64,
@@ -443,7 +446,7 @@ impl Board {
             }
             let seq = h.next_seq;
             h.next_seq += 1;
-            h.pending.insert(seq, Pending { at_ms: now, wall_ms: wall, asleep_ms, timeout_ms: self.timeout_ms, late, retry, result: None });
+            h.pending.insert(seq, Pending { to, at_ms: now, wall_ms: wall, asleep_ms, timeout_ms: self.timeout_ms, late, retry, result: None });
             self.in_flight += 1;
             out.push((Tag { run, host: i as u32, seq }, to, self.timeout_ms));
         }
@@ -556,7 +559,7 @@ impl Board {
             if let Some(r) = r {
                 let change = h.stats.record(p.at_ms, p.wall_ms, r);
                 if let Some(t) = tap.as_mut() {
-                    t.push(Probe { host: i, at_ms: p.at_ms, wall_ms: p.wall_ms, result: r, change });
+                    t.push(Probe { host: i, to: p.to, at_ms: p.at_ms, wall_ms: p.wall_ms, result: r, change });
                 }
                 changes.extend(change);
             }
