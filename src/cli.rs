@@ -105,7 +105,7 @@ const RUN: Cmd = Cmd {
             default: Def::None,
             meaning: "A reference host, pinged on the same clock and reported the same way with role \"reference\". Give it once per host. An outage of a host lists the reference hosts that were down at any moment of it (references_down, at most 10 named, references_down_total beside): that tells a local problem from one further out.",
         },
-        Opt::value("--file", Type::Path, Def::None, "A list file as the window opens one (one host per line with an optional label after it, # comments; UTF-8, or UTF-16 with its BOM; at most 1 MB): its hosts are pinged as targets, labels kept. Read as a regular file on a disk."),
+        Opt::value("--file", Type::Path, Def::None, "A list file as the window opens one (one host per line with an optional label after it, # comments; UTF-8, or UTF-16 with its BOM; at most 64 KB of text, comments included): its hosts are pinged as targets, labels kept. Read as a regular file on a disk."),
         Opt::value("--list", Type::Text("list name"), Def::None, "A saved list's name (see lists): its hosts are pinged as targets, and its interval and family apply unless --interval or --family is given. Read only."),
         core::for_opt("10s", MAX_FOR_MS, "How long to ping (from --from when --baseline is given), up to a week (168h). A week of --samples at a short interval is a big file (about 60 bytes a probe)."),
         Opt::value("--from", Type::TimeOfDay, Def::None, "Wait until this local time today, then start. A time up to a minute ago starts at once; one longer ago is a usage error (never tomorrow). Default: start now."),
