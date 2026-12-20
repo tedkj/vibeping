@@ -63,6 +63,9 @@ const SPANS_KEPT: usize = crate::stats::OUTAGES_KEPT;
 const MARK_LATE_MS: i64 = 30_000;
 /// The marks a run lists (`marks`), beside their count.
 const MARKS_LISTED: usize = 20;
+/// The change windows before the newest one a run lists (`earlier_change_windows`, the first
+/// ones), beside their count.
+const EARLIER_WINDOWS_LISTED: usize = 10;
 /// The most a list file (`--file`) may hold: the window's own bound.
 const LIST_FILE_CAP: u64 = 1024 * 1024;
 /// The most a run file may hold. Above VibePing's own biggest run file, so a run never locks its
@@ -141,7 +144,7 @@ const START: Cmd = Cmd {
     result: "summary; run { id, file, pid, pid_started (the process's start, ms since 1970: with pid it names the process), from, to } (from and to as planned). start answers only once the background copy holds its place (one of the slots and the run's lock), so ok means the run has begun. Paths and output files of the run are made absolute.",
     notes: &[
         "A background copy of VibePing does the run (no window, not tied to the caller). VibePing starts run: start run <hosts> [run's options].",
-        "The run file holds the run's document (as for run, plus state (waiting | running | done | stopped | failed), started, run { id, file, pid, pid_started, from, to }, marks, interval_changes, address_changes; window.interval_ms is the interval it pings at now), rewritten whole at least every 5 seconds, so a reader never meets half a document (a save another program holds up for more than a moment is skipped, and the next one catches up). Run files live in the app's runs folder (or at start's --out) and go after 30 days. A link at VibePing's own runs folder refuses background runs.",
+        "The run file holds the run's document (as for run, plus state (waiting | running | done | stopped | failed), started, run { id, file, pid, pid_started, from, to }, marks, earlier_change_windows (the first 10 change windows before the newest, each as change_window) and earlier_change_windows_total, interval_changes, address_changes; window.interval_ms is the interval it pings at now), rewritten whole at least every 5 seconds, so a reader never meets half a document (a save another program holds up for more than a moment is skipped, and the next one catches up). Run files live in the app's runs folder (or at start's --out) and go after 30 days. A link at VibePing's own runs folder refuses background runs.",
         "While a run is going its file is replaced whole now and then: a reader that finds it missing for an instant should try once more.",
         "At most 4 runs go on at once: at the cap start is refused with error busy (state cap) and the live run ids in error.items, also when another start took the last slot first. A live run's file is refused as --out (state live_run).",
         "A background run's run file is rewritten through a temporary file in the runs folder (beside the file when --out is on another drive); the samples file and the export go through a temporary ~<hex>.tmp inside their own folder, removed on every failure (a run killed mid-write can leave one there).",
@@ -171,7 +174,7 @@ const MARK: Cmd = Cmd {
         Arg { name: "mark", ty: Type::Words(&["start", "end"]), required: true, many: false, meaning: "start opens the change window (each host's baseline); end closes it (each host's numbers and outages inside it)." },
     ],
     examples: &["mark 20261123-140000-3fa2 start", "mark 20261123-140000-3fa2 end"],
-    result: "{ id, mark, asked, outcome: \"taken\" }; the run's change_window shows it. Refused with error.state: mark_late (taken more than 30 seconds after it was asked, e.g. the computer slept), window_open (start while one is open), no_window (end with none open), not_started (before the pinging began), ended, the state of a run that has already ended, gone; busy (state not_taken) when the run has not taken it within 10 seconds, or (state pending) while an earlier mark of the same kind waits.",
+    result: "{ id, mark, asked, outcome: \"taken\" }; the run's change_window shows it (a window that ended before it moves to earlier_change_windows). Refused with error.state: mark_late (taken more than 30 seconds after it was asked, e.g. the computer slept), window_open (start while one is open), no_window (end with none open), not_started (before the pinging began), ended, the state of a run that has already ended, gone; busy (state not_taken) when the run has not taken it within 10 seconds, or (state pending) while an earlier mark of the same kind waits.",
     ..Cmd::EMPTY
 };
 
@@ -1046,6 +1049,10 @@ struct Report {
     window: Option<Window>,
     hosts: Vec<HostRep>,
     change_window: Option<CwRep>,
+    /// A background run's change windows before the newest (`change_window`): the first ones,
+    /// and how many there were.
+    earlier_windows: Vec<CwRep>,
+    earlier_windows_total: u64,
     marks: Vec<MarkRep>,
     marks_total: u64,
     /// A background run: interval changes it took (`set`), and addresses that changed when its
@@ -1253,6 +1260,13 @@ impl HostRep {
     }
 }
 
+impl CwRep {
+    fn json(&self) -> J {
+        let hosts: Vec<J> = self.hosts.iter().map(|h| obj! { "host" => h.host.as_str(), "before" => h.before.map(|s| s.json()), "after" => h.after.map(|s| s.json()) }).collect();
+        obj! { "from" => self.from.as_str(), "to" => self.to.clone(), "ongoing" => self.to.is_none(), "outages" => self.outages, "outage_ms" => self.outage_ms, "hosts" => hosts }
+    }
+}
+
 impl Snap {
     fn json(&self) -> J {
         let mut v = obj! { "state" => state_word(self.state), "median_ms" => self.median_ms, "loss_pct" => self.loss_pct };
@@ -1286,10 +1300,11 @@ impl Report {
         v.set("totals", self.totals());
         v.set("hosts", self.hosts.iter().map(HostRep::json).collect::<Vec<J>>());
         if let Some(cw) = &self.change_window {
-            let hosts: Vec<J> = cw.hosts.iter().map(|h| obj! { "host" => h.host.as_str(), "before" => h.before.map(|s| s.json()), "after" => h.after.map(|s| s.json()) }).collect();
-            v.set("change_window", obj! { "from" => cw.from.as_str(), "to" => cw.to.clone(), "ongoing" => cw.to.is_none(), "outages" => cw.outages, "outage_ms" => cw.outage_ms, "hosts" => hosts });
+            v.set("change_window", cw.json());
         }
         if self.state.is_some() {
+            v.set("earlier_change_windows", self.earlier_windows.iter().map(CwRep::json).collect::<Vec<J>>());
+            v.set("earlier_change_windows_total", self.earlier_windows_total);
             v.set("marks", self.marks.iter().map(|m| obj! { "mark" => if m.start { "start" } else { "end" }, "asked" => m.asked.as_str(), "outcome" => m.outcome }).collect::<Vec<J>>());
             v.set("marks_total", self.marks_total);
             v.set("interval_changes", self.interval_changes);
@@ -1412,6 +1427,11 @@ impl Report {
             match &cw.to {
                 Some(t) => s.push_str(&format!(" The change window from {} to {}: {o}.", time_of(&cw.from), time_of(t))),
                 None => s.push_str(&format!(" The change window, open since {}: {o} so far.", time_of(&cw.from))),
+            }
+            match self.earlier_windows_total {
+                0 => {}
+                1 => s.push_str(" One change window before it has its own numbers in earlier_change_windows."),
+                n => s.push_str(&format!(" {n} change windows before it have their own numbers in earlier_change_windows.")),
             }
         }
         match self.address_changes {
@@ -1633,25 +1653,29 @@ impl Report {
         if !hosts.iter().all(|h| h.outages.iter().all(|o| o.refs_down.iter().all(|x| is_ref(x) && *x != h.host))) {
             return None;
         }
+        let window_of = |c: &V| -> Option<CwRep> {
+            let to = opt_iso(c, "to")?;
+            (c.get("ongoing")?.as_bool()? == to.is_none()).then_some(())?;
+            let cw_hosts = opt_arr(c, "hosts", hosts::MAX_HOSTS)?
+                .iter()
+                .map(|h| {
+                    let host = h.get("host")?.as_str().filter(|s| hosts.iter().any(|x| x.host == *s))?.to_string();
+                    let snap = |k: &str, end: bool| match h.get(k) {
+                        None | Some(V::Null) => Some(None),
+                        Some(s) => Snap::from_value(s, end).map(Some),
+                    };
+                    Some(CwHost { host, before: snap("before", false)?, after: snap("after", true)? })
+                })
+                .collect::<Option<Vec<CwHost>>>()?;
+            Some(CwRep { from: req_iso(c, "from")?, to, outages: req_u(c, "outages")?, outage_ms: req_u(c, "outage_ms")?, hosts: cw_hosts })
+        };
         let change_window = match r.get("change_window") {
             None | Some(V::Null) => None,
-            Some(c) => {
-                let to = opt_iso(c, "to")?;
-                (c.get("ongoing")?.as_bool()? == to.is_none()).then_some(())?;
-                let cw_hosts = opt_arr(c, "hosts", hosts::MAX_HOSTS)?
-                    .iter()
-                    .map(|h| {
-                        let host = h.get("host")?.as_str().filter(|s| hosts.iter().any(|x| x.host == *s))?.to_string();
-                        let snap = |k: &str, end: bool| match h.get(k) {
-                            None | Some(V::Null) => Some(None),
-                            Some(s) => Snap::from_value(s, end).map(Some),
-                        };
-                        Some(CwHost { host, before: snap("before", false)?, after: snap("after", true)? })
-                    })
-                    .collect::<Option<Vec<CwHost>>>()?;
-                Some(CwRep { from: req_iso(c, "from")?, to, outages: req_u(c, "outages")?, outage_ms: req_u(c, "outage_ms")?, hosts: cw_hosts })
-            }
+            Some(c) => Some(window_of(c)?),
         };
+        // Absent in a file written before they were reported.
+        let earlier_windows = opt_arr(r, "earlier_change_windows", EARLIER_WINDOWS_LISTED)?.iter().map(window_of).collect::<Option<Vec<CwRep>>>()?;
+        let earlier_windows_total = opt_u(r, "earlier_change_windows_total")?.max(earlier_windows.len() as u64);
         let marks = opt_arr(r, "marks", MARKS_LISTED)?
             .iter()
             .map(|k| {
@@ -1672,7 +1696,7 @@ impl Report {
             None | Some(V::Null) => None,
             Some(l) => Some((req_u(l, "count")?, u32::try_from(req_u(l, "status")?).ok()?, l.get("ipv6")?.as_bool()?)),
         };
-        Some(Report { state: Some(state), started, run: Some(run), window, hosts, change_window, marks, marks_total, interval_changes, address_changes, slept_ms, local, fatal: state == RunState::Failed && started })
+        Some(Report { state: Some(state), started, run: Some(run), window, hosts, change_window, earlier_windows, earlier_windows_total, marks, marks_total, interval_changes, address_changes, slept_ms, local, fatal: state == RunState::Failed && started })
     }
 }
 
@@ -2009,6 +2033,10 @@ struct Run<'a> {
     /// `--export`: the log, as the window keeps it.
     log: Option<Log>,
     cw: Option<Cw>,
+    /// The change windows before `cw` (a second mark start after a window ended): the first ones,
+    /// and how many.
+    earlier_cws: Vec<Cw>,
+    earlier_cws_total: u64,
     marks: Vec<MarkRep>,
     marks_total: u64,
     interval_changes: u64,
@@ -2123,6 +2151,8 @@ fn ping_run_with<'a>(p: &'a Prepared, timing: Timing, svc: &'a Services, live: O
         samples: None,
         log: p.export.as_ref().map(|_| Log::default()),
         cw: None,
+        earlier_cws: Vec::new(),
+        earlier_cws_total: 0,
         marks: Vec::new(),
         marks_total: 0,
         interval_changes: 0,
@@ -2279,7 +2309,16 @@ impl Run<'_> {
                 NoteKind::Slept(ms) => self.slept_ms += ms,
                 NoteKind::AddressChanged { .. } => self.address_changes += 1,
                 NoteKind::Fatal(e) => self.fatal = Some(e.clone()),
-                NoteKind::MarkStart => self.cw = Some(Cw { from_wall: note.wall_ms, to_wall: None, before: vec![None; n], after: vec![None; n], outages: 0, outage_ms: 0, ended: false }),
+                NoteKind::MarkStart => {
+                    // A window that ended before this one keeps its numbers (the first ones listed).
+                    if let Some(old) = self.cw.take() {
+                        self.earlier_cws_total += 1;
+                        if self.earlier_cws.len() < EARLIER_WINDOWS_LISTED {
+                            self.earlier_cws.push(old);
+                        }
+                    }
+                    self.cw = Some(Cw { from_wall: note.wall_ms, to_wall: None, before: vec![None; n], after: vec![None; n], outages: 0, outage_ms: 0, ended: false });
+                }
                 NoteKind::MarkEnd { outages, total_ms, .. } => {
                     if let Some(cw) = self.cw.as_mut() {
                         cw.to_wall = Some(note.wall_ms);
@@ -2594,7 +2633,7 @@ impl Run<'_> {
                 }
             })
             .collect();
-        let change_window = self.cw.as_ref().map(|cw| {
+        let window_rep = |cw: &Cw| {
             // While it is open, its outages so far as the strip counts them.
             let (outages, outage_ms) = if cw.ended {
                 (cw.outages, cw.outage_ms)
@@ -2608,7 +2647,9 @@ impl Run<'_> {
                 outage_ms,
                 hosts: (0..self.p.entries.len()).map(|i| CwHost { host: self.p.entries[i].host.clone(), before: cw.before[i], after: if cw.ended { cw.after[i] } else { None } }).collect(),
             }
-        });
+        };
+        let change_window = self.cw.as_ref().map(window_rep);
+        let earlier_windows = self.earlier_cws.iter().map(window_rep).collect();
         let run = state.and(self.live).map(|l| RunMeta { id: l.id.clone(), file: l.shown.clone(), pid: Some(std::process::id()), pid_started: cli_runs::own_start(), from: Some(self.svc.iso(from)), to: Some(self.svc.iso(to)) });
         Report {
             state,
@@ -2618,6 +2659,8 @@ impl Run<'_> {
             window: Some(Window { from: self.svc.iso(from), to: self.svc.iso(to), interval_ms: b.interval_ms }),
             hosts,
             change_window,
+            earlier_windows,
+            earlier_windows_total: self.earlier_cws_total,
             marks: self.marks.clone(),
             marks_total: self.marks_total,
             interval_changes: self.interval_changes,
@@ -2657,6 +2700,8 @@ fn start_run(call: &Call, svc: &Services) -> Result<J, Failure> {
             window: Some(Window { from: from.clone(), to: to.clone(), interval_ms: p.interval_ms }),
             hosts: Vec::new(),
             change_window: None,
+            earlier_windows: Vec::new(),
+            earlier_windows_total: 0,
             marks: Vec::new(),
             marks_total: 0,
             interval_changes: 0,
