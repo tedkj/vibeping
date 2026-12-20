@@ -18,7 +18,9 @@ with a native Slint interface, with no browser engine inside.
   in `%LOCALAPPDATA%\com.tedkj.vibeping\runs`, unless `start --out` puts one elsewhere. Run from
   a USB stick (or with a file named `portable` next to the exe) it keeps all of that in
   `VibePing-data` beside the exe instead. VibePing itself then writes nothing to the PC's profile or
-  registry, but Windows still records that a program ran (Prefetch, recent-programs lists). A saved
+  registry, but Windows still records that a program ran (Prefetch, recent-programs lists). A copy
+  on the drive that holds Windows or your AppData folder is never taken for a stick: only a file
+  named `portable` makes it portable. A saved
   IPv6 link-local address with a zone (`fe80::1%12`) names this PC's network interface, so on
   another PC it may need another zone.
 
