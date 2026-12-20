@@ -123,8 +123,9 @@ fn garbled_text(file: &str, lost: &str, memory_only: bool) -> String {
     if memory_only { format!("{file} could not be read: {lost}, and the file is left as it is.") } else { format!("{file} could not be read: {lost}, and the old file will be kept as {file}.broken.") }
 }
 
-/// What Windows records of any program it runs: said where portable mode is (the chip's tip).
-const PORTABLE_TRACE: &str = "Nothing goes to this PC's profile or registry, but Windows still records that a program ran (Prefetch, recent-programs lists).";
+/// What Windows records of any program it runs, and what its Save dialog keeps of an export:
+/// said where portable mode is (the chip's tip).
+const PORTABLE_TRACE: &str = "Nothing goes to this PC's profile or registry, but Windows still records that a program ran (Prefetch, recent-programs lists), and the Save dialog of Export log remembers the folder and file it saved to (recent folders and items).";
 
 /// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE):
 /// past it the answer is `TimedOut`, whatever the site or a proxy is doing, and the thread is
