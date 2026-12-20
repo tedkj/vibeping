@@ -120,6 +120,7 @@ A real run on this computer's loopback addresses (the second host and the totals
       },
       ...
     ],
+    "local_failures": null,
     "slept_ms": 0
   }
 }

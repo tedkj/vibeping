@@ -82,7 +82,7 @@ macro_rules! obj {
 
 // ---------- the command table (what the parser takes and help says) ----------
 
-const RUN_RESULT: &str = "summary (one or two plain sentences, first); window { from, to, interval_ms }; totals { hosts, targets, references, answering, slow, dropping, down, unresolved, not_started, outages, longest_ms }; hosts [ { host, label, role (\"target\" | \"reference\"), address (null when the name gave none), sent, received, lost, loss_pct (0..100, null before the first probe), late, skipped (probes sent late or never sent for want of a slot, not lost), rtt_ms { min, median, avg, p95, max, jitter } (null without replies; median and p95 within 0.1 %), state_at_end (answering | slow | dropping | down | unresolved | not_started), drops { count, lost } (losses of one or two in a row), outages_total, outage_ms, lost_in_outages, longest_outage { duration_ms, from } or null, outages [ { from, to (null while it lasts), duration_ms, lost, ongoing, references_down [hosts], references_down_total } ] (the first --outages), note (why there is no address, else null) } ]; change_window (with --baseline or a mark); slept_ms.";
+const RUN_RESULT: &str = "summary (one or two plain sentences, first); window { from, to, interval_ms }; totals { hosts, targets, references, answering, slow, dropping, down, unresolved, not_started, outages, longest_ms }; hosts [ { host, label, role (\"target\" | \"reference\"), address (null when the name gave none), sent, received, lost, loss_pct (0..100, null before the first probe), late, skipped (probes sent late or never sent for want of a slot, not lost), rtt_ms { min, median, avg, p95, max, jitter } (null without replies; median and p95 within 0.1 %), state_at_end (answering | slow | dropping | down | unresolved | not_started), drops { count, lost } (losses of one or two in a row), outages_total, outage_ms, lost_in_outages, longest_outage { duration_ms, from } or null, outages [ { from, to (null while it lasts), duration_ms, lost, ongoing, references_down [hosts], references_down_total } ] (the first --outages), note (why there is no address, else null) } ]; change_window (with --baseline or a mark); local_failures { count, status, ipv6, reason } or null (probes that could not leave this computer, such as with the network adapter off: they count as lost, and the summary says why); slept_ms.";
 
 const RUN: Cmd = Cmd {
     name: "run",
@@ -1053,6 +1053,10 @@ struct Report {
     interval_changes: u64,
     address_changes: u64,
     slept_ms: u64,
+    /// Probes that could not leave this computer (the network adapter off, no route, no ICMP
+    /// service for a family): how many, and the newest one's status and whether its host is IPv6.
+    /// The window says the same in a toast; they count as lost.
+    local: Option<(u64, u32, bool)>,
     /// Nothing more could be pinged (the run failed after it began).
     fatal: bool,
 }
@@ -1291,6 +1295,7 @@ impl Report {
             v.set("interval_changes", self.interval_changes);
             v.set("address_changes", self.address_changes);
         }
+        v.set("local_failures", self.local.map(|(n, st, v6)| obj! { "count" => n, "status" => st, "ipv6" => v6, "reason" => crate::icmp::words(st, v6) }));
         v.set("slept_ms", self.slept_ms);
         v
     }
@@ -1413,6 +1418,11 @@ impl Report {
             0 => {}
             1 => s.push_str(" One address changed when the names were looked up again."),
             n => s.push_str(&format!(" {n} addresses changed when the names were looked up again.")),
+        }
+        match self.local {
+            Some((1, st, v6)) => s.push_str(&format!(" One probe could not leave this computer: {}. It counts as lost.", crate::icmp::words(st, v6))),
+            Some((n, st, v6)) => s.push_str(&format!(" {n} probes could not leave this computer: {}. They count as lost.", crate::icmp::words(st, v6))),
+            None => {}
         }
         if self.slept_ms > 0 {
             s.push_str(&format!(" This computer slept for {}; probes across it are not counted.", crate::clock::duration(self.slept_ms)));
@@ -1657,7 +1667,12 @@ impl Report {
         let marks_total = opt_u(r, "marks_total")?.max(marks.len() as u64);
         let slept_ms = opt_u(r, "slept_ms")?;
         let (interval_changes, address_changes) = (opt_u(r, "interval_changes")?, opt_u(r, "address_changes")?);
-        Some(Report { state: Some(state), started, run: Some(run), window, hosts, change_window, marks, marks_total, interval_changes, address_changes, slept_ms, fatal: state == RunState::Failed && started })
+        // Absent in a file written before it was reported; the reason is rebuilt from the status.
+        let local = match r.get("local_failures") {
+            None | Some(V::Null) => None,
+            Some(l) => Some((req_u(l, "count")?, u32::try_from(req_u(l, "status")?).ok()?, l.get("ipv6")?.as_bool()?)),
+        };
+        Some(Report { state: Some(state), started, run: Some(run), window, hosts, change_window, marks, marks_total, interval_changes, address_changes, slept_ms, local, fatal: state == RunState::Failed && started })
     }
 }
 
@@ -2608,6 +2623,7 @@ impl Run<'_> {
             interval_changes: self.interval_changes,
             address_changes: self.address_changes,
             slept_ms: self.slept_ms,
+            local: b.local_reason.filter(|_| b.local_failures > 0).map(|(st, v6)| (b.local_failures, st, v6)),
             fatal: self.fatal.is_some() && self.started.is_some(),
         }
     }
@@ -2646,6 +2662,7 @@ fn start_run(call: &Call, svc: &Services) -> Result<J, Failure> {
             interval_changes: 0,
             address_changes: 0,
             slept_ms: 0,
+            local: None,
             fatal: false,
         };
         run_document(&report.json(), None).into_bytes()
