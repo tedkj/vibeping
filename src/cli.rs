@@ -1914,8 +1914,7 @@ impl Tally {
                 match p.change {
                     Some(Change::Up { at_ms, wall_ms, outage_ms, .. }) => {
                         if let Some(mut o) = self.open.take() {
-                            // Its start as the board counts it: moved on by any sleep inside it.
-                            o.from_ms = at_ms.saturating_sub(outage_ms);
+                            // Its length as the board counts it, without any sleep inside it.
                             o.to = Some((at_ms, wall_ms));
                             o.duration_ms = outage_ms;
                             self.finished += 1;
@@ -1930,7 +1929,7 @@ impl Tally {
                             if self.spans.len() == SPANS_KEPT {
                                 self.spans.pop_front();
                             }
-                            self.spans.push_back((o.from_ms, o.from_ms + outage_ms));
+                            self.spans.push_back((o.from_ms, at_ms.max(o.from_ms)));
                         }
                     }
                     Some(Change::Lost { n, .. }) => {
@@ -1951,17 +1950,19 @@ impl Tally {
         }
     }
 
-    /// The open outage counted up to `end_ms`.
-    fn open_at(&self, end_ms: u64) -> Option<Outage> {
+    /// The open outage counted up to `end_ms`, without the time the computer slept in it
+    /// (`stats`: the host's numbers on the board).
+    fn open_at(&self, end_ms: u64, stats: &crate::stats::Stats) -> Option<Outage> {
         self.open.map(|mut o| {
-            o.duration_ms = end_ms.saturating_sub(o.from_ms);
+            o.duration_ms = end_ms.saturating_sub(o.from_ms).saturating_sub(stats.slept_in(o.from_ms, end_ms));
             o
         })
     }
 
-    /// Whether this host was in an outage at any moment of `from..=to`.
+    /// Whether this host was in an outage at any moment of `from..=to` (an open one lasts up
+    /// to `end_ms`).
     fn down_during(&self, from: u64, to: u64, end_ms: u64) -> bool {
-        self.spans.iter().any(|&(s, e)| s <= to && e >= from) || self.open_at(end_ms).is_some_and(|o| o.from_ms <= to && o.from_ms + o.duration_ms >= from)
+        self.spans.iter().any(|&(s, e)| s <= to && e >= from) || self.open.is_some_and(|o| o.from_ms <= to && end_ms.max(o.from_ms) >= from)
     }
 }
 
@@ -2293,16 +2294,13 @@ impl Run<'_> {
     /// The board's news: every counted probe into the tallies (and the samples file), sleeps, a
     /// run that could not go on, the change window's notes, and the log for `--export`.
     fn drain(&mut self) {
-        let (probes, notes, names, down_since) = {
+        let (probes, notes, names) = {
             let mut b = lock(&self.board);
             let probes = b.tap.as_mut().map(std::mem::take).unwrap_or_default();
             let notes = b.take_notes();
             // The names as the window's log has them then (title and address), for the export.
             let names: Vec<(String, String)> = if self.log.is_some() { b.hosts.iter().map(|h| (h.entry.title(), h.target.map(|t| t.to_string()).unwrap_or_else(|| clean(&h.entry.host)))).collect() } else { Vec::new() };
-            // Each open outage's start as the board counts it (it leaves a sleep out), taken
-            // with the probes so the two agree.
-            let down_since: Vec<Option<u64>> = b.hosts.iter().map(|h| h.stats.down_since.map(|d| d.0)).collect();
-            (probes, notes, names, down_since)
+            (probes, notes, names)
         };
         for pr in &probes {
             self.tallies[pr.host].add(pr, self.p.outages);
@@ -2311,11 +2309,6 @@ impl Run<'_> {
                 if let Some(s) = self.samples.as_mut() {
                     s.line(&row);
                 }
-            }
-        }
-        for (t, d) in self.tallies.iter_mut().zip(down_since) {
-            if let (Some(o), Some(s)) = (t.open.as_mut(), d) {
-                o.from_ms = s;
             }
         }
         let n = self.p.entries.len();
@@ -2597,9 +2590,11 @@ impl Run<'_> {
                 let e = &self.p.entries[i];
                 let t = &self.tallies[i];
                 let h = &b.hosts[i];
-                let open = t.open_at(end);
+                let open = t.open_at(end, &h.stats);
                 let refs_down = |o: &Outage| -> (Vec<String>, u64) {
-                    let down: Vec<String> = (0..self.p.entries.len()).filter(|&k| k != i && self.p.refs[k] && self.tallies[k].down_during(o.from_ms, o.from_ms + o.duration_ms, end)).map(|k| self.p.entries[k].host.clone()).collect();
+                    // Its real span, the sleep in it included: when it began and ended.
+                    let to = o.to.map_or(end, |t| t.0).max(o.from_ms);
+                    let down: Vec<String> = (0..self.p.entries.len()).filter(|&k| k != i && self.p.refs[k] && self.tallies[k].down_during(o.from_ms, to, end)).map(|k| self.p.entries[k].host.clone()).collect();
                     let total = down.len() as u64;
                     (down.into_iter().take(REFS_LISTED).collect(), total)
                 };

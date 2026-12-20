@@ -111,11 +111,24 @@ pub enum Baseline {
     Set(u32),
 }
 
+/// Sleeps of the computer kept per host, to take them out of the outages they fall in.
+pub const SLEEPS_KEPT: usize = 1000;
+
 /// One finished outage: from its first lost probe to the first reply after.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Outage {
     pub start_ms: u64,
     pub end_ms: u64,
+    /// How long the computer slept inside it: a sleep is not an outage, so it is left out of
+    /// the length, while the start stays when the outage really began.
+    pub slept_ms: u64,
+}
+
+impl Outage {
+    /// Its length without the sleep.
+    pub fn len_ms(&self) -> u64 {
+        (self.end_ms - self.start_ms).saturating_sub(self.slept_ms)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -134,13 +147,12 @@ pub struct Stats {
     /// Lost in a row, and when the first of them was sent (monotonic ms, wall ms).
     run: u32,
     run_start: Option<(u64, i64)>,
-    /// How long the computer slept during the run of losses before it reached `DOWN_N`.
-    run_slept: u64,
-    /// Down since (the first lost probe of the run that reached `DOWN_N`). Its monotonic part
-    /// moves on by each sleep of the computer while down, so an outage never counts a sleep.
+    /// Down since (the first lost probe of the run that reached `DOWN_N`).
     pub down_since: Option<(u64, i64)>,
     pub last_loss: Option<Loss>,
     pub outages: VecDeque<Outage>,
+    /// The computer's sleeps (monotonic ms, from and to), oldest first.
+    sleeps: VecDeque<(u64, u64)>,
 }
 
 impl Default for Stats {
@@ -156,10 +168,10 @@ impl Default for Stats {
             baseline: Baseline::Collecting(Vec::new()),
             run: 0,
             run_start: None,
-            run_slept: 0,
             down_since: None,
             last_loss: None,
             outages: VecDeque::new(),
+            sleeps: VecDeque::new(),
         }
     }
 }
@@ -197,12 +209,12 @@ impl Stats {
                 }
                 let change = match (self.down_since.take(), self.run_start) {
                     (Some((down_ms, _)), _) => {
-                        let o = Outage { start_ms: down_ms, end_ms: at_ms.max(down_ms) };
+                        let o = self.outage(down_ms, at_ms);
                         if self.outages.len() == OUTAGES_KEPT {
                             self.outages.pop_front();
                         }
                         self.outages.push_back(o);
-                        Some(Change::Up { at_ms, wall_ms, outage_ms: o.end_ms - o.start_ms, rtt_us: rtt })
+                        Some(Change::Up { at_ms, wall_ms, outage_ms: o.len_ms(), rtt_us: rtt })
                     }
                     (None, Some((s_ms, s_wall))) if self.run > 0 => {
                         Some(Change::Lost { n: self.run, at_ms: s_ms, wall_ms: s_wall, reason: self.last_loss.unwrap_or(Loss::Timeout) })
@@ -211,7 +223,6 @@ impl Stats {
                 };
                 self.run = 0;
                 self.run_start = None;
-                self.run_slept = 0;
                 change
             }
             Err(loss) => {
@@ -223,7 +234,7 @@ impl Stats {
                 }
                 if self.run as usize == DOWN_N && self.down_since.is_none() {
                     let start = self.run_start.unwrap_or((at_ms, wall_ms));
-                    self.down_since = Some((start.0 + self.run_slept, start.1));
+                    self.down_since = Some(start);
                     return Some(Change::Down { at_ms: start.0, wall_ms: start.1, reason: loss });
                 }
                 None
@@ -231,14 +242,25 @@ impl Stats {
         }
     }
 
-    /// The computer slept `ms`: a sleep is not an outage, so an outage open then, or one a run of
-    /// losses from before the sleep goes on to make, leaves the sleep out of its length.
-    pub fn slept(&mut self, ms: u64) {
-        match self.down_since.as_mut() {
-            Some((s, _)) => *s += ms,
-            None if self.run > 0 => self.run_slept += ms,
-            None => {}
+    /// The computer woke at `now_ms` from a sleep of `ms`. A sleep is not an outage: it is left
+    /// out of the length of any outage it falls in (one open then, or one a run of losses from
+    /// before it goes on to make), while the outage keeps the time it really began.
+    pub fn slept(&mut self, now_ms: u64, ms: u64) {
+        if self.sleeps.len() == SLEEPS_KEPT {
+            self.sleeps.pop_front();
         }
+        self.sleeps.push_back((now_ms.saturating_sub(ms), now_ms));
+    }
+
+    /// How long the computer slept within `from..to`.
+    pub fn slept_in(&self, from_ms: u64, to_ms: u64) -> u64 {
+        self.sleeps.iter().map(|&(s, e)| e.min(to_ms).saturating_sub(s.max(from_ms))).sum()
+    }
+
+    /// The outage `from..to`, with the sleep inside it.
+    fn outage(&self, from_ms: u64, to_ms: u64) -> Outage {
+        let end_ms = to_ms.max(from_ms);
+        Outage { start_ms: from_ms, end_ms, slept_ms: self.slept_in(from_ms, end_ms) }
     }
 
     /// The last `n` probes, newest last.
@@ -335,9 +357,9 @@ impl Stats {
     }
 
     /// Outages overlapping `from..to` (an open one up to `to`), each clipped to it: their count
-    /// and total length.
+    /// and total length, without the sleep inside the clip.
     pub fn outages_in(&self, from_ms: u64, to_ms: u64) -> (u32, u64) {
-        let open = self.down_since.map(|(s, _)| Outage { start_ms: s, end_ms: to_ms.max(s) });
+        let open = self.down_since.map(|(s, _)| self.outage(s, to_ms));
         let mut n = 0;
         let mut total = 0;
         for o in self.outages.iter().copied().chain(open) {
@@ -345,16 +367,17 @@ impl Stats {
                 continue;
             }
             n += 1;
-            total += o.end_ms.min(to_ms).saturating_sub(o.start_ms.max(from_ms));
+            let (a, b) = (o.start_ms.max(from_ms), o.end_ms.min(to_ms));
+            total += b.saturating_sub(a).saturating_sub(self.slept_in(a, b));
         }
         (n, total)
     }
 
     /// The longest outage that started at or after `from_ms`, an open one counted up to
-    /// `now_ms`.
+    /// `now_ms`, each without the sleep inside it.
     pub fn longest_since(&self, from_ms: u64, now_ms: u64) -> Option<u64> {
-        let open = self.down_since.map(|(s, _)| Outage { start_ms: s, end_ms: now_ms.max(s) });
-        self.outages.iter().copied().chain(open).filter(|o| o.start_ms >= from_ms).map(|o| o.end_ms - o.start_ms).max()
+        let open = self.down_since.map(|(s, _)| self.outage(s, now_ms));
+        self.outages.iter().copied().chain(open).filter(|o| o.start_ms >= from_ms).map(|o| o.len_ms()).max()
     }
 
     /// Outages that started at or after `from_ms` (an open one too).

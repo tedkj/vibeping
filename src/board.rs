@@ -397,7 +397,7 @@ impl Board {
         if asleep_ms > last + SLEEP_NOTE_MS && self.running {
             self.note(now, wall, None, NoteKind::Slept(asleep_ms - last));
             for h in &mut self.hosts {
-                h.stats.slept(asleep_ms - last);
+                h.stats.slept(now, asleep_ms - last);
             }
         }
         self.last_asleep = Some(asleep_ms);
