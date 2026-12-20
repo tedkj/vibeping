@@ -1860,6 +1860,8 @@ impl Tally {
                 match p.change {
                     Some(Change::Up { at_ms, wall_ms, outage_ms, .. }) => {
                         if let Some(mut o) = self.open.take() {
+                            // Its start as the board counts it: moved on by any sleep inside it.
+                            o.from_ms = at_ms.saturating_sub(outage_ms);
                             o.to = Some((at_ms, wall_ms));
                             o.duration_ms = outage_ms;
                             self.finished += 1;
@@ -2231,13 +2233,16 @@ impl Run<'_> {
     /// The board's news: every counted probe into the tallies (and the samples file), sleeps, a
     /// run that could not go on, the change window's notes, and the log for `--export`.
     fn drain(&mut self) {
-        let (probes, notes, names) = {
+        let (probes, notes, names, down_since) = {
             let mut b = lock(&self.board);
             let probes = b.tap.as_mut().map(std::mem::take).unwrap_or_default();
             let notes = b.take_notes();
             // The names as the window's log has them then (title and address), for the export.
             let names: Vec<(String, String)> = if self.log.is_some() { b.hosts.iter().map(|h| (h.entry.title(), h.target.map(|t| t.to_string()).unwrap_or_else(|| clean(&h.entry.host)))).collect() } else { Vec::new() };
-            (probes, notes, names)
+            // Each open outage's start as the board counts it (it leaves a sleep out), taken
+            // with the probes so the two agree.
+            let down_since: Vec<Option<u64>> = b.hosts.iter().map(|h| h.stats.down_since.map(|d| d.0)).collect();
+            (probes, notes, names, down_since)
         };
         for pr in &probes {
             self.tallies[pr.host].add(pr, self.p.outages);
@@ -2246,6 +2251,11 @@ impl Run<'_> {
                 if let Some(s) = self.samples.as_mut() {
                     s.line(&row);
                 }
+            }
+        }
+        for (t, d) in self.tallies.iter_mut().zip(down_since) {
+            if let (Some(o), Some(s)) = (t.open.as_mut(), d) {
+                o.from_ms = s;
             }
         }
         let n = self.p.entries.len();

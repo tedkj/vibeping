@@ -134,7 +134,10 @@ pub struct Stats {
     /// Lost in a row, and when the first of them was sent (monotonic ms, wall ms).
     run: u32,
     run_start: Option<(u64, i64)>,
-    /// Down since (the first lost probe of the run that reached `DOWN_N`).
+    /// How long the computer slept during the run of losses before it reached `DOWN_N`.
+    run_slept: u64,
+    /// Down since (the first lost probe of the run that reached `DOWN_N`). Its monotonic part
+    /// moves on by each sleep of the computer while down, so an outage never counts a sleep.
     pub down_since: Option<(u64, i64)>,
     pub last_loss: Option<Loss>,
     pub outages: VecDeque<Outage>,
@@ -153,6 +156,7 @@ impl Default for Stats {
             baseline: Baseline::Collecting(Vec::new()),
             run: 0,
             run_start: None,
+            run_slept: 0,
             down_since: None,
             last_loss: None,
             outages: VecDeque::new(),
@@ -207,6 +211,7 @@ impl Stats {
                 };
                 self.run = 0;
                 self.run_start = None;
+                self.run_slept = 0;
                 change
             }
             Err(loss) => {
@@ -218,11 +223,21 @@ impl Stats {
                 }
                 if self.run as usize == DOWN_N && self.down_since.is_none() {
                     let start = self.run_start.unwrap_or((at_ms, wall_ms));
-                    self.down_since = Some(start);
+                    self.down_since = Some((start.0 + self.run_slept, start.1));
                     return Some(Change::Down { at_ms: start.0, wall_ms: start.1, reason: loss });
                 }
                 None
             }
+        }
+    }
+
+    /// The computer slept `ms`: a sleep is not an outage, so an outage open then, or one a run of
+    /// losses from before the sleep goes on to make, leaves the sleep out of its length.
+    pub fn slept(&mut self, ms: u64) {
+        match self.down_since.as_mut() {
+            Some((s, _)) => *s += ms,
+            None if self.run > 0 => self.run_slept += ms,
+            None => {}
         }
     }
 
