@@ -142,8 +142,8 @@ pub struct File {
     pub hash: Hash,
 }
 
-/// This copy as read on the PC: the exe first, then the uninstaller and the command line when
-/// installed.
+/// This copy as read on the PC: the exe first, then the uninstaller when installed, and the
+/// command line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Local {
     pub files: Vec<File>,
@@ -435,9 +435,10 @@ pub fn replaced_rows(release: &Release, local: &Local) -> Rows {
 
 /// The Signature row: Windows' answer for every file, the worst first.
 pub fn signature_row(publisher: &str, files: &[File]) -> Row {
-    // A loose copy: no uninstaller beside the exe, so the exe alone is judged,
-    // as in a portable copy. No command line beside it either (every release before it had
-    // none): the Files row says whether one should be there, by the release list.
+    // A loose copy: no uninstaller beside the exe, so the exe alone is judged, as in a portable
+    // copy (which has none). No command line beside it either (every release before it had
+    // none, and a portable copy may be carried without it): the Files row says whether one
+    // should be there, by the release list; one that is there is judged with the exe.
     let files: Vec<&File> = files.iter().filter(|f| !((f.name == UNINSTALLER || f.name == CLI) && f.sig == Sig::Missing)).collect();
     if let Some((f, why)) = files.iter().find_map(|f| if let Sig::Broken(w) = &f.sig { Some((f, w)) } else { None }) {
         return row(Dot::Danger, format!("{}'s signature is broken: {why}.", called_first(&f.name)));
@@ -503,7 +504,10 @@ pub fn files_row(running: &str, local: &Local, list: &List) -> Row {
     // without the command line). When those are all that's missing, the exe alone is compared,
     // and a match is fine; an exe that doesn't match is a danger as before.
     let loose = differ.is_empty() && missing.iter().any(|m| m == UNINSTALLER) && missing.iter().all(|m| m == UNINSTALLER || m == CLI);
-    if loose {
+    // A portable copy is the exe, and the command line when it was kept beside it: one carried
+    // without it is whole, and the exe alone is compared.
+    let alone = local.portable && differ.is_empty() && missing.iter().all(|m| m == CLI);
+    if loose || alone {
         missing.clear();
     }
     if !differ.is_empty() || !missing.is_empty() {
@@ -541,6 +545,9 @@ pub fn files_row(running: &str, local: &Local, list: &List) -> Row {
             row(Dot::Ok, format!("{} and {CLI} match release {running}. No uninstaller beside them, so it wasn't compared.", exe.name))
         }
         [exe, ..] if loose => row(Dot::Ok, format!("{} matches release {running}. No uninstaller beside it, so only the exe was compared.", exe.name)),
+        // A portable copy: the command line beside the exe was compared too, when it is there.
+        [exe, cli] if local.portable && cli.hash != Hash::Missing => row(Dot::Ok, format!("{} and {} match release {running}.", exe.name, cli.name)),
+        [exe, ..] if local.portable => row(Dot::Ok, format!("{} matches release {running}.", exe.name)),
         [exe, _] => row(Dot::Ok, format!("Both files match release {running} ({} and the uninstaller).", exe.name)),
         all => row(Dot::Ok, format!("Every file matches release {running} ({}).", and(&all.iter().map(|f| called(&f.name)).collect::<Vec<_>>()))),
     }

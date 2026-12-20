@@ -538,7 +538,7 @@ impl App {
         ui.set_checking(true);
         let (inspect, fetch, release) = (self.svc.inspect.clone(), self.svc.fetch.clone(), self.svc.release.clone());
         // Installed: the uninstaller and the command line are checked too. A portable copy has
-        // no uninstaller: its exe alone.
+        // no uninstaller: its exe, and the command line when it is beside it.
         let installed = !self.svc.mode.portable();
         std::thread::spawn(move || {
             let local = inspect(&installed);

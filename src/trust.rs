@@ -14,16 +14,19 @@
 use crate::check::{File, Hash, Local, Sig, Signer};
 use std::path::Path;
 
-/// This copy's files: the exe at `exe` (`own_exe`) and, when installed, `uninstall.exe` and
-/// the command line (`VibePing-cli.exe`) beside it; and whether the exe there is still the one
-/// this process started from. `started` is that file's identity as the process started (`exe_identity`, taken in `Services::system` and
+/// This copy's files: the exe at `exe` (`own_exe`) and beside it, when installed,
+/// `uninstall.exe` and the command line (`VibePing-cli.exe`), and in a portable copy the command
+/// line (the portable zip holds both exes; it counts only where the release list names it); and
+/// whether the exe there is still the one this process started from. `started` is that file's identity as the process started (`exe_identity`, taken in `Services::system` and
 /// handed to every check), an input so a test can swap the file under it. The
 /// identity is read again after the files are hashed: an install that lands while they are read
 /// is a replacement too, never damaged files.
 pub fn inspect_from(started: Option<(u32, u64)>, exe: &Path, installed: bool) -> Local {
     let mut files = vec![(crate::check::EXE, exe.to_path_buf())];
-    if installed && let Some(dir) = exe.parent() {
-        files.push((crate::check::UNINSTALLER, dir.join(crate::check::UNINSTALLER)));
+    if let Some(dir) = exe.parent() {
+        if installed {
+            files.push((crate::check::UNINSTALLER, dir.join(crate::check::UNINSTALLER)));
+        }
         files.push((crate::check::CLI, dir.join(crate::check::CLI)));
     }
     let before = identity(exe);
