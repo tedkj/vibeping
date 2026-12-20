@@ -214,7 +214,7 @@ const LISTS: Cmd = Cmd {
 
 const LIST: Cmd = Cmd {
     name: "list",
-    purpose: "Save or delete a saved list, as the window's Save as and Delete do: save replaces a list of the same name (case aside), as the window's Save as says it does; delete takes a list away (the window's one confirm is the caller's ask). The window's lists.json is read afresh and written whole; one that is damaged is never written over (the window keeps it aside and says so). A VibePing window that is open shows the change once it is opened again.",
+    purpose: "Save or delete a saved list, as the window's Save as and Delete do: save replaces a list of the same name (case aside), as the window's Save as says it does; delete takes a list away (the window's one confirm is the caller's ask). The window's lists.json is read afresh and written whole; one that is damaged is never written over (the window keeps it aside and says so). A VibePing window that is open shows the change once it is opened again, or when its Save as is next used (which reads the saved lists afresh, so it says when it would replace a list saved here).",
     args: &[
         Arg { name: "what", ty: Type::Words(&["save", "delete"]), required: true, many: false, meaning: "save a list, or delete one." },
         Arg { name: "name", ty: Type::Text("list name"), required: true, many: false, meaning: "The list's name (invisible characters left out, trimmed, at most 80 characters, as the window keeps it)." },

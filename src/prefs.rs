@@ -292,6 +292,23 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         r
     }
 
+    /// Take the file as it is now as this window's base (`view`), so what another program wrote
+    /// since (the command line's `list save`) shows. Only a file that reads cleanly: a missing,
+    /// garbled or unreadable one leaves the base as it was (those keep their own rules), and so
+    /// does a memory-only store (its base holds the window's changes). Under the write lock, off the
+    /// window's thread (it is the disk).
+    pub fn refresh(&self) {
+        if self.memory_only {
+            return;
+        }
+        let _w = lock(&self.write);
+        if let Ok(b) = std::fs::read(&self.path)
+            && let Ok(v) = serde_json::from_slice::<T>(&b)
+        {
+            *lock(&self.own) = v;
+        }
+    }
+
     /// The prefs as this window sees them: the last read or write with its unwritten changes on
     /// top. Memory only, never the disk (the window's thread asks).
     pub fn view(&self) -> T {

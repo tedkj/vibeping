@@ -197,6 +197,9 @@ struct Answer {
 
 type Slot<T> = Arc<Mutex<Option<T>>>;
 
+/// A save whose landing in lists.json is still to be checked: the list's name and its toast.
+type SaveCheck = (String, i32);
+
 /// prefs.json and lists.json in `App::blind`.
 const PREFS: usize = 0;
 const LISTS: usize = 1;
@@ -252,6 +255,9 @@ struct State {
     /// Tests: an export's write held back (as on a slow share) until `release_exports`.
     held_write: Option<Box<dyn FnOnce()>>,
     opening: Option<(PathBuf, Slot<Result<String, String>>)>,
+    /// lists.json read again (`sync_lists`): done when the slot fills; with the name and toast of a
+    /// save whose landing it checks.
+    lists_sync: Option<(Slot<()>, Option<SaveCheck>)>,
     edit: Parsed,
     edit_family: Family,
     /// What the paste box and the name field held when their dialog opened: Escape puts it back.
@@ -1033,6 +1039,7 @@ impl App {
             self.answer(a);
         }
         self.poll_file();
+        self.poll_lists();
         self.poll_export();
         self.take_notes();
         // A run whose engine could not start (or stopped on its own) is over.
@@ -1047,7 +1054,7 @@ impl App {
         self.rebuild();
         let busy = {
             let st = self.st.borrow();
-            st.engine.is_some() || st.export.is_some() || st.opening.is_some()
+            st.engine.is_some() || st.export.is_some() || st.opening.is_some() || st.lists_sync.is_some()
         } || self.lookups.load(Ordering::SeqCst) > 0
             || !lock(&self.answers).is_empty();
         if !busy {
@@ -1276,6 +1283,74 @@ impl App {
         }
         self.save_edited(&name);
         self.open_dialog(DialogKind::SaveAs);
+        // The lists as the file holds them now: one the command line saved since says so too.
+        self.sync_lists(None);
+    }
+
+    /// lists.json read again off the window's thread (inline in the tests), once any write of this
+    /// window's has landed (at most `FINISH_MS`): the window had read it only at start, and the
+    /// command line may have saved or deleted lists since. `saved`: a save to check, its name and
+    /// its toast. Not while the file cannot be read (the blind start's own reading goes on).
+    fn sync_lists(&self, saved: Option<SaveCheck>) {
+        if self.blind.borrow()[LISTS].on {
+            return;
+        }
+        // A check still waiting is kept: a newer read answers it as well.
+        let saved = saved.or_else(|| self.st.borrow_mut().lists_sync.take().and_then(|(_, s)| s));
+        let (store, pending) = (self.lists_store.clone(), self.pending.clone());
+        let work = move || {
+            let start = Instant::now();
+            while pending.load(Ordering::SeqCst) > 0 && start.elapsed() < Duration::from_millis(FINISH_MS) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            store.refresh();
+        };
+        if self.svc.manual.is_some() {
+            work();
+            return self.lists_synced(saved);
+        }
+        let slot: Slot<()> = Arc::new(Mutex::new(None));
+        let out = slot.clone();
+        std::thread::spawn(move || {
+            work();
+            *lock(&out) = Some(());
+        });
+        self.st.borrow_mut().lists_sync = Some((slot, saved));
+        self.run_timer();
+    }
+
+    fn poll_lists(&self) {
+        let done = {
+            let st = self.st.borrow();
+            st.lists_sync.as_ref().is_some_and(|(slot, _)| lock(slot).is_some())
+        };
+        if done && let Some((_, saved)) = self.st.borrow_mut().lists_sync.take() {
+            self.lists_synced(saved);
+        }
+    }
+
+    /// lists.json was read again: the picker and an open Save as follow it. A save it checks that
+    /// is not in the file (another program filled it to 200 lists first) is said, and the board's
+    /// list is an unsaved one again, as after a save made while the file could not be read.
+    fn lists_synced(&self, saved: Option<SaveCheck>) {
+        let ls = self.lists_store.view().sanitized();
+        let lost = {
+            let mut st = self.st.borrow_mut();
+            let lost = saved.filter(|(n, _)| ls.find(n).is_none());
+            if lost.as_ref().is_some_and(|(n, _)| st.current.name == *n) {
+                st.current.name = String::new();
+            }
+            st.lists = ls;
+            lost
+        };
+        if let Some((n, id)) = lost {
+            self.drop_toast(id);
+            self.toast(&format!("“{n}” could not be saved: {MAX_LISTS} saved lists. Delete one and save it again."), ToastKind::Error, None);
+        }
+        self.rebuild();
+        if let Some(ui) = self.ui().filter(|u| u.get_dialog() == DialogKind::SaveAs) {
+            self.save_edited(&ui.get_save_name());
+        }
     }
 
     fn save_edited(&self, name: &str) {
@@ -1326,7 +1401,9 @@ impl App {
             // What lists.json holds is not known yet: whether it has room is not either.
             self.toast(&format!("The list “{name}” will be saved once lists.json can be read."), ToastKind::Info, None);
         } else {
-            self.toast(&format!("Saved the list “{name}”."), ToastKind::Ok, None);
+            let id = self.toast_id(&format!("Saved the list “{name}”."), ToastKind::Ok, None);
+            // Whether it landed: the command line may have filled the file since it was read.
+            self.sync_lists(Some((name, id)));
         }
         self.rebuild();
     }
