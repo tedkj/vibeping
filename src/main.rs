@@ -55,7 +55,7 @@ fn main() -> Result<(), slint::PlatformError> {
     #[allow(unused_mut)]
     let mut paths = match &mode {
         vibeping::portable::Mode::Installed => vibeping::host::paths(),
-        vibeping::portable::Mode::Portable { dir } | vibeping::portable::Mode::ReadOnly { dir } => vibeping::portable::paths(dir),
+        vibeping::portable::Mode::Portable { dir } | vibeping::portable::Mode::ReadOnly { dir, .. } => vibeping::portable::paths(dir),
     };
     // Live checks and measurements only: the app's folders in a place of the developer's choosing,
     // so nothing touches the real profile. It wins over portable. Never in a shipped build.
@@ -68,8 +68,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // old binding is gone (`dev_probe`).
     #[cfg(feature = "dev-hooks")]
     let paths = dev_probe(paths);
-    // A portable copy whose folder cannot be written reads its saved settings and lists and
-    // writes nothing.
+    // A portable copy whose folder cannot be written, or whose data folder is a link, reads its
+    // saved settings and lists and writes nothing.
     let read_only = matches!(mode, vibeping::portable::Mode::ReadOnly { .. });
     let prefs = if read_only { vibeping::prefs::Store::memory_only(paths.config.join("prefs.json")) } else { vibeping::prefs::Store::new(paths.config.join("prefs.json")) };
     let lists = if read_only { vibeping::prefs::Store::memory_only(paths.config.join("lists.json")) } else { vibeping::prefs::Store::new(paths.config.join("lists.json")) };

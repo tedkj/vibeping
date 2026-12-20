@@ -381,13 +381,26 @@ impl Services {
     /// Right before the first write into a portable copy's folders: `VibePing-data` made, the one
     /// folder above the data folders that the shared library does not make. A failure to make it
     /// is left to the write that follows, which refuses in its own words (a write-protected
-    /// stick). A link at that name is refused here: the library would go through it.
+    /// stick). A link at that name, or at `config` or `local` in it, is refused here
+    /// (`no_data_link`): the library would go through the first.
     fn make_data_root(&self) -> Result<(), Failure> {
         if let Some(dir) = &self.portable {
             let _ = crate::portable::make_data_root(dir);
-            if crate::portable::data_root_is_link(dir) {
-                return Err(Failure::refused("VibePing-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link"));
-            }
+        }
+        self.no_data_link()
+    }
+
+    /// A portable copy's `VibePing-data` that is a link, or that has a link as its `config` or
+    /// `local`, is refused before a command reads or writes anything there (the saved lists, the
+    /// runs folder), naming the folder that is the link: the window writes nothing through one
+    /// either. An installed copy's folders are the shared library's to judge, as before.
+    fn no_data_link(&self) -> Result<(), Failure> {
+        if let Some(dir) = &self.portable
+            && let Some(link) = crate::portable::data_link(dir)
+        {
+            // Named as it sits beside the exe (VibePing-data\config).
+            let named = link.strip_prefix(dir).unwrap_or(&link).display().to_string();
+            return Err(Failure::refused(format!("{named} beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done."), "link").with_path(&link));
         }
         Ok(())
     }
@@ -612,10 +625,10 @@ fn host_arg(s: &str, target: bool, shown: &str) -> Result<(), Usage> {
 fn body(call: &Call, svc: &Services) -> Outcome<J> {
     let p = call.parsed();
     // The background runs live in VibePing's own runs folder (local data): one that is not on this
-    // PC is refused before anything there is opened. (The saved lists are judged where they are
-    // read, `read_lists`.)
+    // PC is refused before anything there is opened, and so is a portable copy's data folder that
+    // is a link (`no_data_link`). (The saved lists are judged where they are read, `read_lists`.)
     let runs_folder = matches!((p.name(), p.started_by()), ("run", Some(_)) | ("status" | "stop" | "mark" | "set" | "reresolve" | "runs", _));
-    if runs_folder && let Err(f) = own_here(&svc.paths.local_data) {
+    if runs_folder && let Err(f) = own_here(&svc.paths.local_data).and_then(|_| svc.no_data_link()) {
         return Outcome::fail(f);
     }
     let r = match (p.name(), p.started_by()) {
@@ -882,6 +895,8 @@ const LISTS_CAP: u64 = 16 * 1024 * 1024;
 fn read_lists(call: &Call, svc: &Services) -> Result<Lists, Failure> {
     // A settings folder that is not on this PC (a profile kept on a server) is never opened.
     own_here(&svc.paths.config)?;
+    // Nor is a portable copy's data folder that is a link (or has one as its config or local).
+    svc.no_data_link()?;
     let path = svc.paths.config.join("lists.json");
     // VibePing's own file, still through the path rule and the capped reader.
     let bytes = match call.read_input("saved lists", path.as_os_str(), LISTS_CAP) {

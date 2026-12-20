@@ -116,6 +116,13 @@ impl Services {
 /// How often the window looks whether a running check has its answer.
 const CHECK_POLL_MS: u64 = 50;
 
+/// What the window says of a garbled `file` it read at start or once it could be read: a store
+/// that writes keeps the file aside at its first write; a memory-only one (a read-only portable
+/// copy) writes nothing, so the file stays as it is.
+fn garbled_text(file: &str, lost: &str, memory_only: bool) -> String {
+    if memory_only { format!("{file} could not be read: {lost}, and the file is left as it is.") } else { format!("{file} could not be read: {lost}, and the old file will be kept as {file}.broken.") }
+}
+
 /// What Windows records of any program it runs: said where portable mode is (the chip's tip).
 const PORTABLE_TRACE: &str = "Nothing goes to this PC's profile or registry, but Windows still records that a program ran (Prefetch, recent-programs lists).";
 
@@ -418,7 +425,9 @@ impl App {
         let data = app.svc.mode.dir().map(|d| d.join(crate::portable::DATA).to_string_lossy().into_owned()).unwrap_or_default();
         ui.set_portable_tip(s(match &app.svc.mode {
             Mode::Portable { .. } => format!("Settings and saved lists are kept in {data}. {PORTABLE_TRACE}"),
-            Mode::ReadOnly { .. } => format!("{data} cannot be written: settings and saved lists are kept until VibePing closes. {PORTABLE_TRACE}"),
+            // A link is no folder that cannot be written: VibePing writes nothing through it.
+            Mode::ReadOnly { link: Some(link), .. } => format!("{} is a link, so VibePing writes nothing there: changes are kept until VibePing closes. {PORTABLE_TRACE}", link.display()),
+            Mode::ReadOnly { link: None, .. } => format!("{data} cannot be written: settings and saved lists are kept until VibePing closes. {PORTABLE_TRACE}"),
             Mode::Installed => String::new(),
         }));
         app.wire(ui);
@@ -428,10 +437,10 @@ impl App {
         }
         app.rebuild();
         if app.prefs_store.broken() {
-            app.toast("prefs.json could not be read: the settings are back to their defaults, and the old file will be kept as prefs.json.broken.", ToastKind::Error, None);
+            app.toast(&garbled_text("prefs.json", "the settings are back to their defaults", app.prefs_store.is_memory_only()), ToastKind::Error, None);
         }
         if app.lists_store.broken() {
-            app.toast("lists.json could not be read: no saved lists are shown, and the old file will be kept as lists.json.broken.", ToastKind::Error, None);
+            app.toast(&garbled_text("lists.json", "no saved lists are shown", app.lists_store.is_memory_only()), ToastKind::Error, None);
         }
         if matches!(app.svc.mode, Mode::ReadOnly { .. }) {
             app.toast("Portable, read-only: settings and saved lists will not be kept.", ToastKind::Info, None);
@@ -679,7 +688,7 @@ impl App {
         }
         if which == PREFS {
             if garbled {
-                self.toast("prefs.json could not be read: the settings are back to their defaults, and the old file will be kept as prefs.json.broken.", ToastKind::Error, None);
+                self.toast(&garbled_text("prefs.json", "the settings are back to their defaults", self.prefs_store.is_memory_only()), ToastKind::Error, None);
             }
             let p = self.prefs_store.view().sanitized();
             if let Some(ui) = self.ui() {
@@ -688,7 +697,7 @@ impl App {
             self.st.borrow_mut().prefs = p;
         } else {
             if garbled {
-                self.toast("lists.json could not be read: no saved lists are shown, and the old file will be kept as lists.json.broken.", ToastKind::Error, None);
+                self.toast(&garbled_text("lists.json", "no saved lists are shown", self.lists_store.is_memory_only()), ToastKind::Error, None);
             }
             let ls = self.lists_store.view().sanitized();
             let last = ls.last.clone();
