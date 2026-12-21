@@ -1334,7 +1334,10 @@ impl App {
             let st = self.st.borrow();
             st.lists_sync.as_ref().is_some_and(|(slot, _)| lock(slot).is_some())
         };
-        if done && let Some((_, saved)) = self.st.borrow_mut().lists_sync.take() {
+        // Taken in its own statement: a borrow in the `if let` would last through the call,
+        // which borrows the state again.
+        let taken = if done { self.st.borrow_mut().lists_sync.take() } else { None };
+        if let Some((_, saved)) = taken {
             self.lists_synced(saved);
         }
     }
