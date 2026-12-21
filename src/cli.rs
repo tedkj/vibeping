@@ -200,7 +200,7 @@ const RERESOLVE: Cmd = Cmd {
 const RUNS: Cmd = Cmd {
     purpose: "The runs, newest first, each rebuilt from its run file as status rebuilds it, wherever that file lives (the runs folder, or start --out).",
     examples: &["runs --limit 5"],
-    result: "summary; runs [ { id, file, state, stale, from, to, hosts, references, summary } ]; runs_total; more (true when there are more than listed); skipped (files that are not VibePing run files).",
+    result: "summary; runs [ { id, file, state, stale, from, to, hosts, references, summary } ]; runs_total; cut (true when the runs folder held more entries than one listing reads: runs_total is then only the runs among those read, at least that many); more (true when there are more than listed); skipped (files that are not VibePing run files).",
     ..core::RUNS
 };
 
@@ -2947,10 +2947,20 @@ fn runs(call: &Call, svc: &Services) -> Result<J, Failure> {
         let summary = if run.ended.is_some() { last_save_lost(&r.summary()) } else { r.summary() };
         Some(obj! { "id" => id, "file" => shown(file, svc).to_string_lossy().into_owned(), "state" => state.word(), "stale" => run.stale(held), "from" => from, "to" => to, "hosts" => r.hosts.len() - refs, "references" => refs, "summary" => summary })
     })?;
-    let (rows, total, skipped, more) = (listing.rows, listing.total, listing.skipped, listing.more);
-    let summary = match (total, rows.len()) {
-        (0, _) => "There are no runs.".to_string(),
-        (t, n) => format!("{t} run{}; the newest {n} listed, {going} of them going on.", if t == 1 { "" } else { "s" }),
+    Ok(runs_result(listing, going))
+}
+
+/// `runs`' result from the listing. A listing that was `cut` (the runs folder held more entries
+/// than one listing reads) saw only some of the runs: its total is at least that many, and the
+/// runs it did not read may be newer, so the summary claims neither "no runs" nor "the newest".
+fn runs_result(listing: cli_runs::Listing<J>, going: usize) -> J {
+    let (rows, total, skipped, more, cut) = (listing.rows, listing.total, listing.skipped, listing.more, listing.cut);
+    let s = if total == 1 { "" } else { "s" };
+    let summary = match (total, rows.len(), cut) {
+        (0, _, false) => "There are no runs.".to_string(),
+        (0, _, true) => "The runs folder holds more entries than one listing reads, and none of those read is a run.".to_string(),
+        (t, n, false) => format!("{t} run{s}; the newest {n} listed, {going} of them going on."),
+        (t, n, true) => format!("At least {t} run{s}; the runs folder holds more entries than one listing reads, so the {n} listed may not be the newest, {going} of them going on."),
     };
-    Ok(J::result(summary, vec![("runs", rows.into()), ("runs_total", total.into()), ("more", more.into()), ("skipped", skipped.into())]))
+    J::result(summary, vec![("runs", rows.into()), ("runs_total", total.into()), ("cut", cut.into()), ("more", more.into()), ("skipped", skipped.into())])
 }
