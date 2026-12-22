@@ -214,6 +214,8 @@ pub struct Host {
     pending: BTreeMap<u32, Pending>,
     /// Probes still out when the board stopped, dropped uncounted.
     pub still_out: u64,
+    /// Probes answered but dropped uncounted then: an earlier one was still out.
+    pub answered_uncounted: u64,
 }
 
 impl Host {
@@ -233,6 +235,7 @@ impl Host {
             next_commit: 0,
             pending: BTreeMap::new(),
             still_out: 0,
+            answered_uncounted: 0,
         }
     }
 
@@ -351,6 +354,7 @@ impl Board {
             h.next_commit = 0;
             h.pending.clear();
             h.still_out = 0;
+            h.answered_uncounted = 0;
             h.version += 1;
         }
         self.schedule(now);
@@ -373,6 +377,7 @@ impl Board {
         self.in_flight = 0;
         for h in &mut self.hosts {
             h.still_out = h.pending.values().filter(|p| p.result.is_none()).count() as u64;
+            h.answered_uncounted = h.pending.values().filter(|p| matches!(p.result, Some(Some(Ok(_))))).count() as u64;
             h.pending.clear();
             h.queued = false;
             h.held = false;

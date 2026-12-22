@@ -85,7 +85,7 @@ macro_rules! obj {
 
 // ---------- the command table (what the parser takes and help says) ----------
 
-const RUN_RESULT: &str = "summary (one or two plain sentences, first); window { from, to, interval_ms }; totals { hosts, targets, references, answering, slow, dropping, down, unresolved, not_started, outages, longest_ms }; hosts [ { host, label, role (\"target\" | \"reference\"), address (null when the name gave none), sent, received, lost, loss_pct (0..100, null before the first probe), late, skipped (probes sent late or never sent for want of a slot, not lost), still_out (pings that had neither an answer nor a timeout when the window ended: not in sent), rtt_ms { min, median, avg, p95, max, jitter } (null without replies; median and p95 within 0.1 %), state_at_end (answering | slow | dropping | down | unresolved | not_started), drops { count, lost } (losses of one or two in a row), outages_total, outage_ms, lost_in_outages, longest_outage { duration_ms, from } or null, outages [ { from, to (null while it lasts), duration_ms, lost, ongoing, references_down [hosts], references_down_total } ] (the first --outages), note (why there is no address, else null) } ]; change_window (with --baseline or a mark); local_failures { count, status, ipv6, reason } or null (probes that could not leave this computer, such as with the network adapter off: they count as lost, and the summary says why); slept_ms.";
+const RUN_RESULT: &str = "summary (one or two plain sentences, first); window { from, to, interval_ms }; totals { hosts, targets, references, answering, slow, dropping, down, unresolved, not_started, outages, longest_ms }; hosts [ { host, label, role (\"target\" | \"reference\"), address (null when the name gave none), sent, received, lost, loss_pct (0..100, null before the first probe), late, skipped (probes sent late or never sent for want of a slot, not lost), still_out (pings that had neither an answer nor a timeout when the window ended: not in sent), answered_uncounted (answered pings sent after one still out: not in sent or received), rtt_ms { min, median, avg, p95, max, jitter } (null without replies; median and p95 within 0.1 %), state_at_end (answering | slow | dropping | down | unresolved | not_started), drops { count, lost } (losses of one or two in a row), outages_total, outage_ms, lost_in_outages, longest_outage { duration_ms, from } or null, outages [ { from, to (null while it lasts), duration_ms, lost, ongoing, references_down [hosts], references_down_total } ] (the first --outages), note (why there is no address, else null) } ]; change_window (with --baseline or a mark); local_failures { count, status, ipv6, reason } or null (probes that could not leave this computer, such as with the network adapter off: they count as lost, and the summary says why); slept_ms.";
 
 const RUN: Cmd = Cmd {
     name: "run",
@@ -278,7 +278,7 @@ pub static APP: core::App = core::App {
         "Pinging: one ICMP echo per host per interval (32 bytes, as Windows ping), the hosts spread evenly across the interval, at most 256 requests out at once. Three lost in a row is an outage, from the first of them to the next reply. Probes still out when the window ends, and probes across a sleep of the computer, are not counted. Names are looked up once, before the start (and again on reresolve).",
         "It never opens a window or a dialog, never asks for administrator rights, never changes the window's settings (the saved lists change only by list save and list delete), never checks for updates, and sends nothing but the pings to the hosts named and the name lookups for them (to this computer's DNS servers, as Windows looks names up). VibePing's own folders are named without Windows checking that they are there, so a profile kept on a server is never opened: with the settings folder there, lists, list and --list answer profile_off_pc, with the local data folder there start, status, stop, mark, set, reresolve and runs do, and an output inside either is refused (own_folder).",
         "Host names, labels, list names and paths are exactly as they are; status and runs clean the labels they rebuild from a file.",
-        "A host that never resolved is reported with address null and a note; the run still succeeds. A host that got no probe in the window, or whose pings were all still out when it ended (still_out counts them), has sent 0 and is never called answered; an --interval longer than --for is refused.",
+        "A host that never resolved is reported with address null and a note; the run still succeeds. A host that got no probe in the window, or whose pings were all still out, or sent after one still out, when it ended (still_out counts those still out, answered_uncounted the answered ones sent after one), has sent 0 and is never called answered; an --interval longer than --for is refused.",
     ],
     on_panic: Some(mark_failed),
     on_refused: Some(refused_copy),
@@ -1113,6 +1113,8 @@ struct HostRep {
     skipped: u64,
     /// Pings that had neither an answer nor a timeout when the pinging ended: not in `sent`.
     still_out: u64,
+    /// Answered pings sent after one of those: not in `sent` either.
+    answered_uncounted: u64,
     rtt: Rtt,
     state: State,
     /// Losses of one or two probes in a row ("lost 2 probes"): how many, and probes lost so.
@@ -1245,11 +1247,13 @@ impl HostRep {
     /// Why a host with an address has no counted ping, in a sentence that `who` begins; `live`: of
     /// a run still going on.
     fn uncounted(&self, who: &str, live: bool) -> String {
-        match self.still_out {
+        match (self.answered_uncounted, self.still_out) {
             _ if live => format!("{who}: no ping answered or sent yet."),
-            0 => format!("{who} got no ping in the window."),
-            1 => format!("{who} had not answered 1 ping when the window ended, so it is not counted."),
-            n => format!("{who} had not answered {n} pings when the window ended, so they are not counted."),
+            (1, _) => format!("{who} answered 1 ping, but an earlier one was still out when the window ended, so it is not counted."),
+            (n @ 2.., _) => format!("{who} answered {n} pings, but an earlier one was still out when the window ended, so none are counted."),
+            (0, 0) => format!("{who} got no ping in the window."),
+            (0, 1) => format!("{who} had not answered 1 ping when the window ended, so it is not counted."),
+            (0, n) => format!("{who} had not answered {n} pings when the window ended, so they are not counted."),
         }
     }
 
@@ -1276,6 +1280,7 @@ impl HostRep {
             "late" => self.late,
             "skipped" => self.skipped,
             "still_out" => self.still_out,
+            "answered_uncounted" => self.answered_uncounted,
             "rtt_ms" => obj! { "min" => r.min, "median" => r.median, "avg" => r.avg, "p95" => r.p95, "max" => r.max, "jitter" => r.jitter },
             "state_at_end" => state_word(self.state),
             "drops" => obj! { "count" => self.drops, "lost" => self.drops_lost },
@@ -1631,8 +1636,9 @@ impl HostRep {
             received,
             late: req_u(v, "late")?,
             skipped: req_u(v, "skipped")?,
-            // Absent in a file written before it was reported.
+            // Absent in a file written before they were reported.
             still_out: opt_u(v, "still_out")?,
+            answered_uncounted: opt_u(v, "answered_uncounted")?,
             rtt,
             state,
             drops: req_u(d, "count")?,
@@ -2646,6 +2652,7 @@ impl Run<'_> {
                     late: h.stats.late,
                     skipped: h.stats.skipped,
                     still_out: h.still_out,
+                    answered_uncounted: h.answered_uncounted,
                     rtt: Rtt {
                         min: h.stats.best_us.map(|u| ms(u as u64)),
                         median: t.hist.median().map(ms),

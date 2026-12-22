@@ -103,6 +103,7 @@ A real run on this computer's loopback addresses (the second host and the totals
         "late": 0,
         "skipped": 0,
         "still_out": 0,
+        "answered_uncounted": 0,
         "rtt_ms": {
           "min": 0.369,
           "median": 0.379,
