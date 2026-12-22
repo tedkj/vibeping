@@ -1528,6 +1528,8 @@ impl App {
             if list.is_empty() { format!("VibePing log {stamp}.csv") } else { format!("VibePing {list} {stamp}.csv") }
         };
         let Some(path) = (self.svc.save_as)(&name) else { return };
+        // The window's timer stood still while the dialog was open, the pinging did not.
+        self.take_notes();
         let (text, last, lines) = {
             let log = self.log.borrow();
             (crate::export::csv(&log, self.svc.to_local, &(self.svc.csv_format)()), log.last_id(), log.events.len())
@@ -1584,9 +1586,14 @@ impl App {
                 let file = hosts::clean(&path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default());
                 self.toast(&format!("Exported {} line{} to {file}", ex.lines, if ex.lines == 1 { "" } else { "s" }), ToastKind::Ok, Some(path));
                 if ex.then_close {
-                    self.st.borrow_mut().closing = true;
-                    if let Some(ui) = self.ui() {
-                        let _ = ui.hide();
+                    // News since the file's text was made is not in it: the question comes again.
+                    self.take_notes();
+                    self.close_dialog();
+                    if self.close_requested() == CloseRequestResponse::HideWindow {
+                        self.st.borrow_mut().closing = true;
+                        if let Some(ui) = self.ui() {
+                            let _ = ui.hide();
+                        }
                     }
                 }
             }
