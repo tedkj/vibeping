@@ -334,6 +334,7 @@ impl Board {
         self.started_ms = now;
         self.started_wall = wall;
         self.stopped_ms = None;
+        self.last_asleep = None; // a sleep before this run is not one in it
         self.mark = None;
         self.in_flight = 0;
         self.queue.clear();
