@@ -2285,7 +2285,13 @@ fn ping_run_with<'a>(p: &'a Prepared, timing: Timing, svc: &'a Services, live: O
     };
     engine.stop();
     let (now, wall) = (svc.clock.now_ms(), svc.clock.wall_ms());
-    lock(&run.board).stop(now, wall);
+    {
+        // A sleep that lasted past the planned end: the engine may not have looked since, and once
+        // stopped it never does, so it is noted here, before the open outages are counted.
+        let mut b = lock(&run.board);
+        b.check_sleep(svc.clock.asleep_ms(), now, wall);
+        b.stop(now, wall);
+    }
     run.drain();
     run.end(state, None)
 }
