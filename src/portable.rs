@@ -257,10 +257,10 @@ pub fn data_root_is_link(dir: &Path) -> bool {
 }
 
 /// The link `data_root_is_link` found: `<dir>\VibePing-data` itself, or `config` or `local` right
-/// under it. None when all three are folders or missing.
+/// under it. None when all three are folders or missing. A folder OneDrive keeps in the cloud
+/// carries a mark of the same kind as a link, but leads nowhere else: it is a folder
+/// (`is_symlink` is true for symbolic links and junctions only).
 pub fn data_link(dir: &Path) -> Option<PathBuf> {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     let data = dir.join(DATA);
-    [data.clone(), data.join("config"), data.join("local")].into_iter().find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0))
+    [data.clone(), data.join("config"), data.join("local")].into_iter().find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()))
 }
