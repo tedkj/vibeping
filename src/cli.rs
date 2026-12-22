@@ -1446,6 +1446,7 @@ impl Report {
             match self.earlier_windows_total {
                 0 => {}
                 1 => s.push_str(" One change window before it has its own numbers in earlier_change_windows."),
+                n if n > self.earlier_windows.len() as u64 => s.push_str(&format!(" {n} change windows came before it; the first {} have their own numbers in earlier_change_windows.", self.earlier_windows.len())),
                 n => s.push_str(&format!(" {n} change windows before it have their own numbers in earlier_change_windows.")),
             }
         }
