@@ -268,7 +268,7 @@ pub struct Board {
     /// Log lines not yet taken by the window.
     pub notes: Vec<Note>,
     last_asleep: Option<u64>,
-    /// Probes of this run that never left this computer, and the newest such reason.
+    /// Counted losses that never left this computer, and the latest such reason.
     pub local_failures: u64,
     /// The newest such status and whether its host is IPv6 (the words differ).
     pub local_reason: Option<(u32, bool)>,
@@ -483,10 +483,6 @@ impl Board {
         self.in_flight = self.in_flight.saturating_sub(1);
         let slept = asleep_ms > p.asleep_ms + SLEEP_GRACE_MS;
         p.result = Some(if slept { None } else { Some(d.result) });
-        if let Err(Loss::Local(st)) = d.result {
-            self.local_failures += 1;
-            self.local_reason = Some((st, h.target.is_some_and(|t| t.ip.is_ipv6())));
-        }
         self.commit(i);
     }
 
@@ -568,6 +564,11 @@ impl Board {
             h.pending.remove(&h.next_commit);
             h.next_commit += 1;
             if let Some(r) = r {
+                // A result waiting for an earlier probe can still be discarded at stop.
+                if let Err(Loss::Local(st)) = r {
+                    self.local_failures += 1;
+                    self.local_reason = Some((st, p.to.ip.is_ipv6()));
+                }
                 let change = h.stats.record(p.at_ms, p.wall_ms, r);
                 if let Some(t) = tap.as_mut() {
                     t.push(Probe { host: i, to: p.to, at_ms: p.at_ms, wall_ms: p.wall_ms, result: r, change });
