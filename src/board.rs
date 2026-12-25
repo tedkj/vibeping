@@ -206,7 +206,6 @@ pub struct Host {
     pub version: u64,
     next_due: u64,
     queued: bool,
-    held: bool,
     /// Its next send is the one try again of a refused send.
     retry: bool,
     next_seq: u32,
@@ -229,7 +228,6 @@ impl Host {
             version: 1,
             next_due: 0,
             queued: false,
-            held: false,
             retry: false,
             next_seq: 0,
             next_commit: 0,
@@ -346,10 +344,9 @@ impl Board {
         self.no_end_told = false;
         self.no_handle = [None; 2];
         for h in &mut self.hosts {
-            h.stats = Stats::default();
+            h.stats.reset();
             h.stats.count_from(now, false);
             h.queued = false;
-            h.held = false;
             h.retry = false;
             h.next_seq = 0;
             h.next_commit = 0;
@@ -381,7 +378,6 @@ impl Board {
             h.answered_uncounted = h.pending.values().filter(|p| matches!(p.result, Some(Some(Ok(_))))).count() as u64;
             h.pending.clear();
             h.queued = false;
-            h.held = false;
             h.retry = false;
             h.version += 1;
         }
@@ -424,6 +420,9 @@ impl Board {
         }
         self.end_the_never_ending(now, wall, asleep_ms);
         let iv = self.interval_ms.max(1) as u64;
+        // The queue starts with those still waiting for a slot, including refused sends.
+        // New arrivals go at the back, so only this prefix is late when sent this round.
+        let mut waiting = self.queue.len();
         for i in 0..self.hosts.len() {
             let h = &mut self.hosts[i];
             if h.target.is_none() || h.next_due > now {
@@ -431,10 +430,8 @@ impl Board {
             }
             if h.queued {
                 h.stats.skipped += 1; // the older probe never went out: not lost
-                h.held = true;
             } else {
                 h.queued = true;
-                h.held = false;
                 self.queue.push_back(i);
             }
             h.next_due += iv;
@@ -443,28 +440,24 @@ impl Board {
                 h.next_due += (now - h.next_due) / iv * iv + iv;
             }
         }
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.queue.len().min(self.cap.saturating_sub(self.in_flight)));
         while self.in_flight < self.cap {
             let Some(i) = self.queue.pop_front() else { break };
+            let late = waiting != 0;
+            waiting = waiting.saturating_sub(1);
             let run = self.run;
             let h = &mut self.hosts[i];
             h.queued = false;
             let retry = std::mem::take(&mut h.retry);
             let Some(to) = h.target else { continue };
-            let late = h.held;
             if late {
                 h.stats.late += 1;
-                h.held = false;
             }
             let seq = h.next_seq;
             h.next_seq += 1;
             h.pending.insert(seq, Pending { to, at_ms: now, wall_ms: wall, asleep_ms, timeout_ms: self.timeout_ms, late, retry, result: None });
             self.in_flight += 1;
             out.push((Tag { run, host: i as u32, seq }, to, self.timeout_ms));
-        }
-        // Whoever is still queued waits for a slot: late when it goes.
-        for &i in &self.queue {
-            self.hosts[i].held = true;
         }
         out
     }
@@ -522,7 +515,6 @@ impl Board {
         h.retry = true;
         if !h.queued {
             h.queued = true;
-            h.held = true;
             self.queue.push_front(i);
         }
         true

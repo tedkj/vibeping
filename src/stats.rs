@@ -169,9 +169,22 @@ pub struct Stats {
 
 impl Default for Stats {
     fn default() -> Self {
+        Self::empty(VecDeque::new())
+    }
+}
+
+impl Stats {
+    /// Start over with the same sample buffer. The baseline, sleeps and outages all reset.
+    pub(crate) fn reset(&mut self) {
+        *self = Self::empty(std::mem::take(&mut self.history));
+    }
+
+    fn empty(mut history: VecDeque<Sample>) -> Self {
+        history.clear();
+        history.reserve_exact(HISTORY);
         Stats {
             earlier: [Earlier::default(); 2],
-            history: VecDeque::with_capacity(HISTORY),
+            history,
             sent: 0,
             received: 0,
             late: 0,
