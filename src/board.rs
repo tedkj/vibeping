@@ -347,6 +347,7 @@ impl Board {
         self.no_handle = [None; 2];
         for h in &mut self.hosts {
             h.stats = Stats::default();
+            h.stats.count_from(now, false);
             h.queued = false;
             h.held = false;
             h.retry = false;
@@ -640,6 +641,7 @@ impl Board {
             let kind = NoteKind::Snapshot { state: h.state(), median_us: h.stats.median_us(), loss: h.stats.loss(), outages: None };
             self.note(now, wall, Some(i), kind);
             self.hosts[i].stats.mark();
+            self.hosts[i].stats.count_from(now, true);
             self.touch(i);
         }
     }

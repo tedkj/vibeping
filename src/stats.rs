@@ -131,8 +131,20 @@ impl Outage {
     }
 }
 
+/// Finished outages no longer in the detail list, for the run and the current mark.
+#[derive(Clone, Copy, Debug, Default)]
+struct Earlier {
+    from: u64,
+    through: u64,
+    started: u32,
+    longest: Option<u64>,
+    overlapping: u32,
+    total: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct Stats {
+    earlier: [Earlier; 2],
     pub history: VecDeque<Sample>,
     /// Probes that ended (answered or lost) since the start.
     pub sent: u64,
@@ -158,6 +170,7 @@ pub struct Stats {
 impl Default for Stats {
     fn default() -> Self {
         Stats {
+            earlier: [Earlier::default(); 2],
             history: VecDeque::with_capacity(HISTORY),
             sent: 0,
             received: 0,
@@ -187,6 +200,14 @@ pub fn median(v: &mut [u32]) -> Option<u32> {
 }
 
 impl Stats {
+    pub(crate) fn count_from(&mut self, from: u64, mark: bool) {
+        self.earlier[usize::from(mark)] = Earlier { from, ..Earlier::default() };
+    }
+
+    fn earlier(&self, from: u64, to: u64) -> Earlier {
+        self.earlier.iter().find(|e| e.from == from && e.through <= to).copied().unwrap_or_default()
+    }
+
     /// One probe ended. Results come in the order the probes were sent (the board holds a
     /// reply back until every earlier probe of the host has ended).
     pub fn record(&mut self, at_ms: u64, wall_ms: i64, result: Result<u32, Loss>) -> Option<Change> {
@@ -210,8 +231,20 @@ impl Stats {
                 let change = match (self.down_since.take(), self.run_start) {
                     (Some((down_ms, _)), _) => {
                         let o = self.outage(down_ms, at_ms);
-                        if self.outages.len() == OUTAGES_KEPT {
-                            self.outages.pop_front();
+                        if self.outages.len() == OUTAGES_KEPT && let Some(old) = self.outages.pop_front() {
+                            for k in 0..2 {
+                                let from = self.earlier[k].from;
+                                if old.end_ms <= from { continue }
+                                let part = if old.start_ms < from { self.outage(from, old.end_ms).len_ms() } else { old.len_ms() };
+                                let e = &mut self.earlier[k];
+                                e.through = old.end_ms;
+                                e.overlapping += 1;
+                                e.total += part;
+                                if old.start_ms >= from {
+                                    e.started += 1;
+                                    e.longest = e.longest.max(Some(part));
+                                }
+                            }
                         }
                         self.outages.push_back(o);
                         Some(Change::Up { at_ms, wall_ms, outage_ms: o.len_ms(), rtt_us: rtt })
@@ -360,8 +393,8 @@ impl Stats {
     /// and total length, without the sleep inside the clip.
     pub fn outages_in(&self, from_ms: u64, to_ms: u64) -> (u32, u64) {
         let open = self.down_since.map(|(s, _)| self.outage(s, to_ms));
-        let mut n = 0;
-        let mut total = 0;
+        let earlier = self.earlier(from_ms, to_ms);
+        let (mut n, mut total) = (earlier.overlapping, earlier.total);
         for o in self.outages.iter().copied().chain(open) {
             if o.start_ms >= to_ms || o.end_ms <= from_ms {
                 continue;
@@ -377,12 +410,12 @@ impl Stats {
     /// `now_ms`, each without the sleep inside it.
     pub fn longest_since(&self, from_ms: u64, now_ms: u64) -> Option<u64> {
         let open = self.down_since.map(|(s, _)| self.outage(s, now_ms));
-        self.outages.iter().copied().chain(open).filter(|o| o.start_ms >= from_ms).map(|o| o.len_ms()).max()
+        self.outages.iter().copied().chain(open).filter(|o| o.start_ms >= from_ms).map(|o| o.len_ms()).max().max(self.earlier(from_ms, now_ms).longest)
     }
 
     /// Outages that started at or after `from_ms` (an open one too).
     pub fn outages_since(&self, from_ms: u64) -> u32 {
         let open = self.down_since.filter(|(s, _)| *s >= from_ms).is_some() as u32;
-        self.outages.iter().filter(|o| o.start_ms >= from_ms).count() as u32 + open
+        self.earlier(from_ms, u64::MAX).started + self.outages.iter().filter(|o| o.start_ms >= from_ms).count() as u32 + open
     }
 }
