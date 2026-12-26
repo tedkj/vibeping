@@ -1812,10 +1812,13 @@ impl App {
         let running = b.running;
         let n = b.hosts.len();
         // ---- the tiles ----
-        let mut order: Vec<usize> = (0..n).collect();
+        let mut order = std::mem::take(&mut st.order);
         if st.prefs.by_state() {
             let ranks: Vec<u8> = b.hosts.iter().map(|h| h.state().rank()).collect();
-            order.sort_by_key(|&i| (ranks[i], i));
+            state_order(&mut order, &ranks);
+        } else {
+            order.clear();
+            order.extend(0..n);
         }
         if st.selected.is_some_and(|i| i >= n) {
             st.selected = None;
@@ -2000,6 +2003,26 @@ pub fn decode(b: &[u8]) -> Result<String, String> {
         [0xFF, 0xFE, ..] => utf16(false),
         [0xFE, 0xFF, ..] => utf16(true),
         _ => String::from_utf8(b.to_vec()).map_err(|_| "it is not text VibePing can read (UTF-8 or UTF-16 with its BOM)".into()),
+    }
+}
+
+/// Give each state a run of slots, then fill them in list order to break ties.
+fn state_order(order: &mut Vec<usize>, ranks: &[u8]) {
+    let mut next = [0usize; HostState::NotStarted as usize + 1];
+    for &rank in ranks {
+        next[rank as usize] += 1;
+    }
+    let mut start = 0;
+    for slot in &mut next {
+        let count = *slot;
+        *slot = start;
+        start += count;
+    }
+    order.resize(ranks.len(), 0);
+    for (i, &rank) in ranks.iter().enumerate() {
+        let slot = &mut next[rank as usize];
+        order[*slot] = i;
+        *slot += 1;
     }
 }
 

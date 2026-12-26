@@ -78,9 +78,15 @@ const INTERNAL: &str = "Something went wrong inside VibePing; this is a bug.";
 /// The window's intervals (`board::INTERVALS_MS`), as `--interval` takes them.
 const INTERVALS: &[&str] = &["200ms", "500ms", "1s", "2s", "5s", "10s"];
 
+// Keep one copy of the key allocation code for all report fields.
+#[inline(never)]
+fn report_key(name: &str) -> String {
+    name.to_owned()
+}
+
 /// An object in the order written.
 macro_rules! obj {
-    ($($k:literal => $v:expr),* $(,)?) => { J::Obj(vec![$(($k.to_string(), J::from($v))),*]) };
+    ($($k:literal => $v:expr),* $(,)?) => { J::Obj(vec![$((report_key($k), J::from($v))),*]) };
 }
 
 // ---------- the command table (what the parser takes and help says) ----------
