@@ -150,7 +150,7 @@ Get-FileHash .\VibePing_0.8.0_x64-setup.exe
 ```
 
 There is a portable copy too, `VibePing_<version>_x64-portable.zip`, on the same release page: the
-same two signed exes with a file named `portable` beside them, and no installer. Unzip it anywhere
+same two signed exes with a file named `portable` beside them, and no installer. Unzip it to a folder of your own
 and start `VibePing.exe`; it keeps what it saves in `VibePing-data` next to the exe. Its SHA-256 is in
 `SHA256SUMS.txt` as well.
 
